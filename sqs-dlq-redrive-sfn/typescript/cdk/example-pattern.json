@@ -1,0 +1,61 @@
+{
+  "title": "Amazon SQS dead-letter queue redrive with AWS Step Functions approval and throttling",
+  "description": "An Amazon CloudWatch alarm and Amazon EventBridge rule start an AWS Step Functions approval workflow that runs a throttled Amazon SQS dead-letter queue redrive.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "patternGroup": "sqs-dlq-redrive-sfn",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An Amazon CloudWatch alarm on the depth of an Amazon SQS dead-letter queue starts an AWS Step Functions workflow through an Amazon EventBridge rule. The workflow sends an approval request with a task token to a second Amazon SQS queue and waits for send-task-success or send-task-failure.",
+      "After approval, the workflow calls the Amazon SQS StartMessageMoveTask API with a fixed MaxNumberOfMessagesPerSecond, polls ListMessageMoveTasks until the task ends, and returns the last move task as the execution output. No AWS Lambda function is in the request path."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/sqs-dlq-redrive-sfn-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Learn how to configure a dead-letter queue redrive in Amazon SQS",
+        "link": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-configure-dead-letter-queue-redrive.html"
+      },
+      {
+        "text": "StartMessageMoveTask in the Amazon SQS API reference",
+        "link": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_StartMessageMoveTask.html"
+      },
+      {
+        "text": "Wait for a callback with the task token in AWS Step Functions",
+        "link": "https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html#connect-wait-token"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "<code>npx cdk bootstrap</code>",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "<code>npx cdk destroy</code>"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "https://github.com/NithinChandranR-AWS.png",
+      "bio": "Technical Account Manager at AWS",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
