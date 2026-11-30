@@ -1,0 +1,66 @@
+{
+  "title": "Elastic Load Balancing for Envoy to AWS Lambda through a Lambda interface VPC endpoint",
+  "description": "An internal Elastic Load Balancing for Envoy proxy routes HTTP paths to AWS Lambda functions and signs each call with the proxy role credentials, with no NAT gateway.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An internal Elastic Load Balancing for Envoy (ELB for Envoy) proxy in isolated subnets uses Envoy's aws_lambda HTTP filter to route /orders and /inventory to two AWS Lambda functions. The / route answers healthy without invoking a function.",
+      "Envoy signs each Lambda Invoke call with the proxy's AWS Identity and Access Management (IAM) role, whose identity policy allows lambda:InvokeFunction on the two functions only. There is no target group and no Lambda resource-based policy.",
+      "The proxy reaches Lambda through a Lambda interface VPC endpoint with private DNS, so the VPC has no internet gateway and no NAT gateway. A small test function inside the VPC calls the proxy."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/elb-envoy-lambda-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Invoke Lambda functions from an ELB for Envoy proxy",
+        "link": "https://docs.aws.amazon.com/elasticloadbalancing/latest/elbproxy/invoke-lambda.html"
+      },
+      {
+        "text": "Set up ELB for Envoy (proxy role and network prerequisites)",
+        "link": "https://docs.aws.amazon.com/elasticloadbalancing/latest/elbproxy/setting-up.html"
+      },
+      {
+        "text": "How ELB for Envoy proxies work",
+        "link": "https://docs.aws.amazon.com/elasticloadbalancing/latest/elbproxy/how-proxies-work.html"
+      },
+      {
+        "text": "How the proxy runs Envoy",
+        "link": "https://docs.aws.amazon.com/elasticloadbalancing/latest/elbproxy/how-envoy-runs.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "If this account and Region have never been used with the AWS CDK, run <code>npx cdk bootstrap</code> once.",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "<code>npx cdk destroy</code>",
+      "Then delete the Envoy log group (/aws/elb-proxy/ followed by the proxy name) if it exists. The GitHub repo has the commands."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "https://github.com/NithinChandranR-AWS.png",
+      "bio": "Technical Account Manager at AWS",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
