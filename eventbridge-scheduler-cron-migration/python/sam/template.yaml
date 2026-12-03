@@ -1,0 +1,283 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Replace cron on a VM with Amazon EventBridge Scheduler. Imports a crontab into one
+  schedule per job, records every run in Amazon DynamoDB, alarms when a job does not
+  report completion, and replays windows missed during a deployment.
+
+Parameters:
+  ScheduleTimezone:
+    Type: String
+    Default: UTC
+    Description: >
+      IANA time zone the cron expressions are evaluated in, e.g. America/New_York.
+      A crontab inherits the host time zone; a schedule has to say it out loud.
+
+  MonitoredJobName:
+    Type: String
+    Default: nightly-report
+    Description: >
+      The job the completion alarm watches. One alarm is wired up as an example;
+      add one per job that has a business deadline.
+
+  MonitoredJobDeadlineSeconds:
+    Type: Number
+    Default: 86400
+    MinValue: 60
+    MaxValue: 86400
+    Description: >
+      How long after a run is due to wait for its completion marker before alarming,
+      in seconds. Must be a multiple of 60, which is what CloudWatch accepts for an
+      alarm period above one minute. Default is 86400, one day, matching the daily
+      example job.
+
+  RunHistoryRetentionDays:
+    Type: Number
+    Default: 90
+    Description: Days to keep run-history items before DynamoDB TTL removes them.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    MemorySize: 256
+    Timeout: 60
+    Tracing: Active
+    Environment:
+      Variables:
+        RUN_HISTORY_TABLE: !Ref RunHistoryTable
+        METRIC_NAMESPACE: !Sub '${AWS::StackName}/CronMigration'
+        RUN_HISTORY_RETENTION_DAYS: !Ref RunHistoryRetentionDays
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Execution record
+  #
+  # One item per job per scheduled window, written when a run starts and updated
+  # when it completes. The scheduled time comes from the schedule itself
+  # (<aws.scheduler.scheduled-time>), not from the clock inside the function, so
+  # a retry of a given window addresses the same item and the catch-up function
+  # can tell a missed window from a completed one.
+  # ---------------------------------------------------------------------------
+  RunHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk          # job#<job-name>
+          AttributeType: S
+        - AttributeName: sk          # run#<scheduled-time> | marker
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # ---------------------------------------------------------------------------
+  # Dead-letter queue for invocations EventBridge Scheduler could not deliver.
+  # This catches failures before the function runs, which a crontab has no
+  # equivalent for: cron writes to mail or /dev/null and moves on.
+  # ---------------------------------------------------------------------------
+  ScheduleDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600   # 14 days
+      SqsManagedSseEnabled: true
+
+  # ---------------------------------------------------------------------------
+  # Schedule group: one namespace for every schedule this stack owns, so the
+  # imported jobs are listable, and removable, as a unit.
+  # ---------------------------------------------------------------------------
+  JobScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-jobs'
+
+  # ---------------------------------------------------------------------------
+  # The dispatcher. One schedule per job, all pointing here; the handler routes
+  # on the job name in the payload. This keeps the schedule count equal to the
+  # crontab line count without one Lambda function per line.
+  # ---------------------------------------------------------------------------
+  DispatcherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/dispatcher/
+      Handler: app.lambda_handler
+      Description: Runs a scheduled job and records the attempt in run history.
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RunHistoryTable
+        - Statement:
+            # PutMetricData has no resource-level permission, so it is scoped by
+            # namespace condition instead of Resource.
+            - Effect: Allow
+              Action: cloudwatch:PutMetricData
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  cloudwatch:namespace: !Sub '${AWS::StackName}/CronMigration'
+
+  DispatcherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${DispatcherFunction}'
+      RetentionInDays: 14
+
+  # ---------------------------------------------------------------------------
+  # Catch-up. Reads the last-run marker for each job and re-runs the windows that
+  # elapsed while no schedule existed, for example during a deployment or while a
+  # schedule was disabled for a rollback. Invoked by a one-time schedule created
+  # by tools/import_crontab.py --schedule-catchup.
+  #
+  # The one-time schedule is created through the API rather than declared here on
+  # purpose: AWS::Scheduler::Schedule has no ActionAfterCompletion property, and a
+  # completed one-time schedule keeps counting against the account's schedule quota
+  # until it is deleted. The API accepts ActionAfterCompletion=DELETE, so the
+  # schedule removes itself once it has fired.
+  # ---------------------------------------------------------------------------
+  CatchUpFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/catchup/
+      Handler: app.lambda_handler
+      Timeout: 300
+      Description: Replays scheduled windows that were missed while no schedule ran.
+      Environment:
+        Variables:
+          DISPATCHER_FUNCTION_NAME: !Ref DispatcherFunction
+          SCHEDULE_GROUP_NAME: !Ref JobScheduleGroup
+          SCHEDULE_TIMEZONE: !Ref ScheduleTimezone
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RunHistoryTable
+        - LambdaInvokePolicy:
+            FunctionName: !Ref DispatcherFunction
+        - Statement:
+            # GetSchedule is authorised against the individual schedule, so it
+            # is scoped to this stack's group.
+            - Effect: Allow
+              Action: scheduler:GetSchedule
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${JobScheduleGroup}/*'
+            # ListSchedules is a list operation: it is authorised against
+            # schedule/*/* even when the call filters by GroupName, so it cannot
+            # be scoped to one group. Narrowed to this account and Region.
+            - Effect: Allow
+              Action: scheduler:ListSchedules
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/*/*'
+
+  CatchUpLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${CatchUpFunction}'
+      RetentionInDays: 14
+
+  # ---------------------------------------------------------------------------
+  # The role EventBridge Scheduler assumes to invoke the dispatcher. Scoped to
+  # this account and this schedule group so another account cannot borrow it,
+  # and so it cannot invoke anything but the dispatcher.
+  #
+  # aws:SourceArn must name the schedule *group*, not a schedule or a schedule
+  # name prefix. Scoping it to `schedule/<group>/*` makes CreateSchedule fail
+  # with "The execution role you provide must allow AWS EventBridge Scheduler to
+  # assume the role", because the role is validated against the group.
+  # See Confused deputy prevention in the EventBridge Scheduler User Guide.
+  # ---------------------------------------------------------------------------
+  SchedulerInvokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/${JobScheduleGroup}'
+      Policies:
+        - PolicyName: InvokeDispatcherAndCatchUp
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt DispatcherFunction.Arn
+                  - !GetAtt CatchUpFunction.Arn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt ScheduleDeadLetterQueue.Arn
+
+  # ---------------------------------------------------------------------------
+  # Business-completion alarm.
+  #
+  # The alarm watches for the absence of a completion, which is the failure a
+  # crontab hides: the job did not run, so it wrote no output and sent no mail,
+  # so nothing fired. TreatMissingData: breaching is what makes "no data" an
+  # alarm rather than a gap, so a job that never started still pages someone.
+  # ---------------------------------------------------------------------------
+  JobCompletionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-${MonitoredJobName}-no-completion'
+      AlarmDescription: !Sub >
+        ${MonitoredJobName} did not record a completion within
+        ${MonitoredJobDeadlineSeconds} seconds of its scheduled window.
+      Namespace: !Sub '${AWS::StackName}/CronMigration'
+      MetricName: JobCompleted
+      Dimensions:
+        - Name: JobName
+          Value: !Ref MonitoredJobName
+      Statistic: Sum
+      Period: !Ref MonitoredJobDeadlineSeconds
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+
+Outputs:
+  DispatcherFunctionArn:
+    Description: Target ARN for every imported schedule.
+    Value: !GetAtt DispatcherFunction.Arn
+
+  CatchUpFunctionArn:
+    Description: Target ARN for the one-time catch-up schedule.
+    Value: !GetAtt CatchUpFunction.Arn
+
+  SchedulerInvokeRoleArn:
+    Description: Role EventBridge Scheduler assumes to invoke the dispatcher.
+    Value: !GetAtt SchedulerInvokeRole.Arn
+
+  ScheduleGroupName:
+    Description: Schedule group that holds the imported jobs.
+    Value: !Ref JobScheduleGroup
+
+  ScheduleDeadLetterQueueArn:
+    Description: Dead-letter queue for undeliverable invocations.
+    Value: !GetAtt ScheduleDeadLetterQueue.Arn
+
+  RunHistoryTableName:
+    Description: DynamoDB table holding the execution record.
+    Value: !Ref RunHistoryTable
+
+  ImportCommand:
+    Description: Copy-paste command to import the example crontab.
+    Value: !Sub >-
+      python3 tools/import_crontab.py --crontab tools/examples/crontab
+      --dispatcher-arn ${DispatcherFunction.Arn}
+      --role-arn ${SchedulerInvokeRole.Arn}
+      --group ${JobScheduleGroup}
+      --dlq-arn ${ScheduleDeadLetterQueue.Arn}
+      --timezone ${ScheduleTimezone}
+      --region ${AWS::Region}
