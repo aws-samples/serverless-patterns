@@ -32,7 +32,10 @@ RUN curl -fsSL -o runner.tar.gz \
 
 # --- buildah ---
 # dockerd can't run in the MicroVM (no mount/PID namespaces, no cgroup v2), so
-# CI jobs use buildah with chroot isolation and the vfs driver.
+# CI jobs use buildah with chroot isolation and the overlay storage driver.
+# overlay needs a kernel that allows mounts, which this MicroVM does. If a future
+# base image blocks that, builds fail with a mount error: set driver = "vfs"
+# below (it works anywhere but copies every layer in full and can fill the disk).
 # netavark: buildah refuses to build without a network backend.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -47,7 +50,7 @@ RUN apt-get update \
 RUN mkdir -p /etc/containers/registries.conf.d \
     && printf '%s\n' \
         '[storage]' \
-        'driver = "vfs"' \
+        'driver = "overlay"' \
         'runroot = "/run/containers/storage"' \
         'graphroot = "/var/lib/containers/storage"' \
         > /etc/containers/storage.conf \
