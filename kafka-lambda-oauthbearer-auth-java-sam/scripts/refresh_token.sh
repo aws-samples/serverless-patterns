@@ -1,6 +1,9 @@
 #!/bin/bash
-# Fetch a Cognito access token for a role and write a Kafka client.properties file
-# that authenticates to the brokers with SASL/OAUTHBEARER.
+# Fetch an Amazon Cognito access token for a role and write a Kafka client.properties
+# file that authenticates to the self-managed Apache Kafka brokers with
+# SASL/OAUTHBEARER. The token goes in the file as oauth.access.token; the sample
+# producer and consumer read it from there. TLS trusts the brokers' self-signed
+# certificate, with the Kafka client's default hostname verification.
 #
 # Usage: refresh_token.sh <admin|producer|consumer> [output-file]
 # Prints the path of the written properties file on stdout.

@@ -1,14 +1,14 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  Creates a self-managed Apache Kafka cluster (3 brokers on 3 EC2 instances, KRaft mode)
+  Creates a self-managed Apache Kafka cluster (3 brokers on 3 Amazon EC2 instances, KRaft mode)
   configured for SASL/OAUTHBEARER authentication against an Amazon Cognito User Pool,
   plus a 4th "client" EC2 instance pre-loaded with Java, Maven, Docker, the AWS CLI and
-  the AWS SAM CLI so that the accompanying Lambda pattern can be built, deployed and tested.
+  the AWS SAM CLI so that the accompanying AWS Lambda pattern can be built, deployed and tested.
 
 Parameters:
   AdminUsername:
     Type: String
-    Description: Cognito username for the Kafka ADMIN client (super user - may create topics and manage ACLs).
+    Description: Amazon Cognito username for the Kafka ADMIN client (super user - may create topics and manage ACLs).
     Default: kafka-admin
     MinLength: 1
   ProducerUsername:
@@ -42,7 +42,7 @@ Parameters:
     Default: '/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64'
   JavaVersion:
     Type: String
-    Description: Choose the version of Java for the Lambda function. Lambda supports Java 11, 17, 21 and 25.
+    Description: Choose the version of Java for the AWS Lambda function. Lambda supports Java 11, 17, 21 and 25.
     AllowedValues:
       - java11
       - java17
@@ -487,13 +487,11 @@ Resources:
       Policies:
         # What runs on these instances needs: the boot scripts, `sam deploy` (AWS
         # CloudFormation creates the SAM stack's resources with these credentials),
-        # and the AWS CLI deploy and teardown scripts. None of it depends on what
-        # you name this stack or the SAM stack:
-        #   - SAM stacks: any name. They're created with the tag
-        #     kafka-sample=<SamplePrefix>, which the client instance puts in
-        #     samconfig.toml, and only stacks with the tag can be updated or deleted
-        #     directly. Change sets can run on any stack in this account and Region,
-        #     so deploy this sample in an account without other workloads.
+        # and the AWS CLI deploy and teardown scripts:
+        #   - SAM stacks: named <this stack's name>-<anything>, for example the
+        #     README's $STACK_NAME-sam. Every CloudFormation permission below,
+        #     including running change sets, is limited to stacks with that name, so
+        #     the instance can't create, change or delete any other stack.
         #   - Functions, tables, log groups and secrets: names that start with
         #     SamplePrefix, which the SAM template and the CLI script use.
         #   - Lambda execution roles: under the IAM path /<SamplePrefix>-lambda/,
@@ -524,41 +522,16 @@ Resources:
                   - s3:GetObject
                   - s3:PutObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::kafka-oauth-cache-${AWS::AccountId}-${AWS::Region}/*'
-              # sam deploy: the SAM stack can have any name. A stack has to be created
-              # with the kafka-sample tag, and only a stack that has it can be updated
-              # or deleted directly.
-              - Sid: CreateSampleStacks
-                Effect: Allow
-                Action:
-                  - cloudformation:CreateChangeSet
-                  - cloudformation:CreateStack
-                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*/*'
-                Condition:
-                  StringEquals:
-                    aws:RequestTag/kafka-sample: !GetAtt SamplePrefix.Value
-              # sam deploy creates and updates a stack through a change set, and
-              # CloudFormation tags a new stack only when its change set runs. So the
-              # change set steps can't be limited by tag, and are allowed on any stack.
-              - Sid: RunChangeSets
-                Effect: Allow
-                Action:
-                  - cloudformation:DescribeChangeSet
-                  - cloudformation:ExecuteChangeSet
-                  - cloudformation:DeleteChangeSet
-                  - cloudformation:ListChangeSets
-                  - cloudformation:DescribeStackEvents
-                  - cloudformation:DescribeStackResource
-                  - cloudformation:DescribeStackResources
-                  - cloudformation:ListStackResources
-                  - cloudformation:GetTemplate
-                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*/*'
+              # sam deploy and sam delete: create, change (through change sets) and
+              # delete the SAM stack. Scoped by stack name rather than by tag:
+              # aws:RequestTag only checks the tags on the call itself, which any
+              # caller can add, and CloudFormation tags a new stack only when its
+              # change set runs. The README deploys the SAM stack as $STACK_NAME-sam,
+              # and this pattern doesn't match this stack's own name.
               - Sid: ManageSampleStacks
                 Effect: Allow
                 Action: cloudformation:*
-                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*/*'
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/kafka-sample: !GetAtt SamplePrefix.Value
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-*/*'
               # SAM's own artifact bucket stack (sam deploy --resolve-s3).
               - Sid: SamArtifactStack
                 Effect: Allow
@@ -836,6 +809,8 @@ Resources:
               # --- TLS for the SASL_SSL client listener. Broker 1 (seeder) makes ONE
               # self-signed cert with all three broker IPs as SANs and publishes the
               # PKCS12 keystore + cert PEM to S3; the other brokers fetch the keystore.
+              # The SANs are the addresses in bootstrap.servers and the advertised
+              # listeners, so clients verify the broker hostname against them.
               mkdir -p /home/ec2-user/kafka/config
               CERT_S3="s3://$KAFKA_CACHE_BUCKET/tls"
               KEYSTORE=/home/ec2-user/kafka/config/kafka.keystore.p12
@@ -1032,6 +1007,8 @@ Resources:
               # --- TLS for the SASL_SSL client listener. Broker 1 (seeder) makes ONE
               # self-signed cert with all three broker IPs as SANs and publishes the
               # PKCS12 keystore + cert PEM to S3; the other brokers fetch the keystore.
+              # The SANs are the addresses in bootstrap.servers and the advertised
+              # listeners, so clients verify the broker hostname against them.
               mkdir -p /home/ec2-user/kafka/config
               CERT_S3="s3://$KAFKA_CACHE_BUCKET/tls"
               KEYSTORE=/home/ec2-user/kafka/config/kafka.keystore.p12
@@ -1228,6 +1205,8 @@ Resources:
               # --- TLS for the SASL_SSL client listener. Broker 1 (seeder) makes ONE
               # self-signed cert with all three broker IPs as SANs and publishes the
               # PKCS12 keystore + cert PEM to S3; the other brokers fetch the keystore.
+              # The SANs are the addresses in bootstrap.servers and the advertised
+              # listeners, so clients verify the broker hostname against them.
               mkdir -p /home/ec2-user/kafka/config
               CERT_S3="s3://$KAFKA_CACHE_BUCKET/tls"
               KEYSTORE=/home/ec2-user/kafka/config/kafka.keystore.p12
@@ -1607,13 +1586,18 @@ Resources:
               done
 
               # Bootstrap authorization: admin grants the consumer group-read ACL and
-              # creates the default topic (with producer WRITE / consumer READ ACLs).
+              # creates the default topic (with producer WRITE / consumer READ ACLs),
+              # plus its -dlq topic, the event source mapping's on-failure destination.
+              # Lambda writes failed records there as the poller app client, which is
+              # in super.users on the brokers, so it needs no ACL of its own; the
+              # consumer user's READ ACL lets you inspect them.
               bootstrap_acls() {
                 local props
                 props="$(sudo -u ec2-user bash /home/ec2-user/scripts/refresh_token.sh admin)" || return 1
                 "$KAFKA_HOME"/bin/kafka-acls.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$props" \
                   --add --allow-principal "User:$CONSUMER_USERNAME" --operation Read --group '*' || return 1
                 sudo -u ec2-user bash /home/ec2-user/scripts/admin_create_topic.sh "$KAFKA_TOPIC" 3 || return 1
+                sudo -u ec2-user bash /home/ec2-user/scripts/admin_create_topic.sh "$KAFKA_TOPIC-dlq" 3 || return 1
               }
               BOOTSTRAP_OK=false
               for i in 1 2 3 4 5 6 7 8; do
@@ -1742,7 +1726,7 @@ Outputs:
     Export:
       Name: !Sub "${AWS::StackName}-CognitoUserPoolClientId"
   PollerClientId:
-    Description: Cognito app client ID (client_credentials) used by the Lambda self-managed Kafka poller
+    Description: Amazon Cognito app client ID (client_credentials) used by the AWS Lambda self-managed Kafka poller (a Kafka super user)
     Value: !Ref CognitoPollerClient
     Export:
       Name: !Sub "${AWS::StackName}-PollerClientId"
@@ -1757,12 +1741,12 @@ Outputs:
     Export:
       Name: !Sub "${AWS::StackName}-OAuthScope"
   KafkaTopicForLambda:
-    Description: The Kafka topic the Lambda function will consume from
+    Description: The Kafka topic the AWS Lambda function consumes from (failed records go to <topic>-dlq)
     Value: !Ref KafkaTopicForLambda
     Export:
       Name: !Sub "${AWS::StackName}-KafkaTopicForLambda"
   AdminUsername:
-    Description: Cognito username of the Kafka admin (super user)
+    Description: Amazon Cognito username of the Kafka admin (super user)
     Value: !Ref AdminUsername
   ProducerUsername:
     Description: Cognito username of the Kafka producer (WRITE only)

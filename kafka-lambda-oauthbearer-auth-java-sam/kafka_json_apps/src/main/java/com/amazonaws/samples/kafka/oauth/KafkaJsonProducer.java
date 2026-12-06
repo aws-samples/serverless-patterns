@@ -14,8 +14,9 @@ import java.util.Properties;
 
 /**
  * Publishes a given number of JSON "person" messages to a Kafka topic, using
- * SASL/OAUTHBEARER authentication (the OAuth access token is supplied in the
- * properties file loaded at startup).
+ * SASL/OAUTHBEARER authentication (the Amazon Cognito access token is supplied
+ * in the properties file that refresh_token.sh writes). TLS uses the Kafka
+ * client's default hostname verification.
  *
  * Usage: KafkaJsonProducer <properties-file> <topic> <count>
  */

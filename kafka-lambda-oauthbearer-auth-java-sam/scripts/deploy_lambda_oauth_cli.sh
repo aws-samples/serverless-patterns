@@ -8,6 +8,7 @@
 # with the client credentials grant, using a client-credentials secret this script
 # creates, and trusts the brokers' self-signed certificate through a second secret
 # (SERVER_ROOT_CA_CERTIFICATE). The function writes each record to Amazon DynamoDB.
+# Records that still fail after MAX_RETRIES retries go to the <topic>-dlq topic.
 # =============================================================================
 set -euo pipefail
 export AWS_PAGER=""   # don't pipe CLI output through a pager (less/vi)
@@ -55,6 +56,14 @@ CONSUMER_GROUP="${CONSUMER_GROUP:-lambda-oauth-consumer}"
 POLLER_GROUP="${POLLER_GROUP:-${CONSUMER_GROUP}-cell1}"    # must be a fresh name per VPC + event source type
 BATCH_SIZE="${BATCH_SIZE:-10}"
 DDB_TABLE_NAME="${DDB_TABLE_NAME:-${PATTERN_PREFIX}-cli-messages}"   # the function writes each message here
+# Error handling: records that still fail after MAX_RETRIES retries go to this
+# topic on the same cluster (the client instance creates <topic>-dlq at boot).
+# Lambda writes to it with the same OAUTHBEARER_AUTH secret it reads with, so the
+# poller's Kafka principal (the client_credentials app client ID) needs Write on
+# it. In this sample that principal is in the brokers' super.users, so no extra
+# ACL is needed; with your own brokers, grant it Write on DLQ_TOPIC.
+MAX_RETRIES="${MAX_RETRIES:-3}"
+DLQ_TOPIC="${DLQ_TOPIC:-${TOPIC}-dlq}"
 if [ ${#FUNCTION_NAME} -gt 59 ]; then
   echo "ERROR: FUNCTION_NAME '$FUNCTION_NAME' is longer than 59 characters (IAM role names, which"
   echo "       add '-role', max out at 64). Set FUNCTION_NAME to something shorter."
@@ -239,7 +248,10 @@ if aws lambda create-event-source-mapping --region "$REGION" \
   ]" \
   --provisioned-poller-config "{\"PollerGroupName\":\"$POLLER_GROUP\",\"MinimumPollers\":1,\"MaximumPollers\":1}" \
   --starting-position TRIM_HORIZON \
-  --batch-size "$BATCH_SIZE"; then esm_created=true; break; fi
+  --batch-size "$BATCH_SIZE" \
+  --function-response-types ReportBatchItemFailures \
+  --maximum-retry-attempts "$MAX_RETRIES" \
+  --destination-config "{\"OnFailure\":{\"Destination\":\"kafka://$DLQ_TOPIC\"}}"; then esm_created=true; break; fi
   echo "  ESM create attempt $attempt failed (often IAM role/policy propagation); retrying in 15s..."; sleep 15
 done
 [ "$esm_created" = true ] || { echo "ERROR: event source mapping not created after retries"; exit 1; }
@@ -249,3 +261,4 @@ echo "Done. Watch the mapping reach Enabled and process records:"
 echo "  aws lambda list-event-source-mappings --region $REGION --function-name $FUNCTION_NAME \\"
 echo "    --query 'EventSourceMappings[].[UUID,State,LastProcessingResult]' --output table"
 echo "Then produce messages (scripts/producer_send.sh $TOPIC 10) and check the function's CloudWatch logs."
+echo "Records that fail after $MAX_RETRIES retries land in $DLQ_TOPIC (scripts/consumer_receive.sh $DLQ_TOPIC)."

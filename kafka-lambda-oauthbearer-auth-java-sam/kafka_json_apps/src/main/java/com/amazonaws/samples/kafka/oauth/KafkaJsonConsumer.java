@@ -18,8 +18,9 @@ import java.util.Properties;
 
 /**
  * Consumes JSON messages from a Kafka topic and prints each one in a parsed,
- * pretty-printed format, using SASL/OAUTHBEARER authentication (the OAuth
- * access token is supplied in the properties file loaded at startup).
+ * pretty-printed format, using SASL/OAUTHBEARER authentication (the Amazon
+ * Cognito access token is supplied in the properties file that refresh_token.sh
+ * writes). TLS uses the Kafka client's default hostname verification.
  *
  * Usage: KafkaJsonConsumer <properties-file> <topic> [group-id]
  */

@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Lambda function that consumes from self-managed Apache Kafka, SASL/OAUTHBEARER with an Amazon Cognito client-credentials token (OAUTHBEARER_AUTH).
-  The client EC2 instance writes template.yaml from this file, filling the
+  AWS Lambda function that consumes from self-managed Apache Kafka, SASL/OAUTHBEARER with an Amazon Cognito client-credentials token (OAUTHBEARER_AUTH).
+  Records that still fail after the retry limit go to the <topic>-dlq topic.
+  The Amazon EC2 client instance writes template.yaml from this file, filling the
   placeholders with this environment's values.
 
 # More info about Globals: https://github.com/awslabs/serverless-application-model/blob/master/docs/globals.rst
@@ -47,6 +48,21 @@ Resources:
               MaximumPollers: 1
             Topics:
               - !Ref KafkaTopic
+            # Error handling. Kafka event sources retry a failed batch forever by
+            # default, which stalls the partition. Instead the handler reports the
+            # records that failed (partial batch response), Lambda retries only
+            # those, up to 3 times, and then writes them to the <topic>-dlq topic
+            # on the same cluster. Lambda writes with the same OAUTHBEARER_AUTH
+            # secret it reads with, so the poller's Kafka principal needs Write
+            # on that topic; in this sample the poller app client is a Kafka
+            # super user. Retry controls and a Kafka destination need provisioned
+            # mode (above).
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            MaximumRetryAttempts: 3
+            DestinationConfig:
+              OnFailure:
+                Destination: !Sub "kafka://${KafkaTopic}-dlq"
             KafkaBootstrapServers:
               - !Ref KafkaBootstrapServer1
               - !Ref KafkaBootstrapServer2
@@ -103,7 +119,9 @@ Resources:
 Parameters:
   KafkaTopic:
     Type: String
-    Description: Enter the name of the Kafka Topic the Lambda function will consume from
+    Description: >
+      Kafka topic the AWS Lambda function consumes from. Failed records go to
+      <topic>-dlq, which the client instance creates at boot.
     Default: KAFKA_TOPIC
   KafkaBootstrapServer1:
     Type: String
@@ -119,7 +137,7 @@ Parameters:
     Default: BOOTSTRAP_SERVER_3
   PrivateSubnetOne:
     Type: String
-    Description: First private subnet ID for the Lambda event source mapping ENIs
+    Description: First private subnet ID for the AWS Lambda event source mapping ENIs
     Default: SUBNET_1
   PrivateSubnetTwo:
     Type: String
@@ -136,7 +154,7 @@ Parameters:
   DynamoDBTableName:
     Type: String
     Description: >
-      DynamoDB table the consumer writes to. A parameter rather than a !Ref to the
+      Amazon DynamoDB table the consumer writes to. A parameter rather than a !Ref to the
       table so that `sam local invoke` sees the real name too.
     Default: MESSAGES_TABLE_NAME
   ConsumerGroupId:
@@ -145,7 +163,7 @@ Parameters:
     Default: lambda-oauth-consumer
   OAuthSecretArn:
     Type: String
-    Description: Secrets Manager ARN of the poller's OAuth client-credentials secret
+    Description: AWS Secrets Manager ARN of the poller's OAuth client-credentials secret
     Default: OAUTH_SECRET_ARN
   OAuthScope:
     Type: String
@@ -167,7 +185,7 @@ Parameters:
     Default: ROLE_BOUNDARY_ARN
 Outputs:
   LambdaKafkaConsumerJavaFunction:
-    Description: "Kafka consumer Lambda function ARN"
+    Description: "Kafka consumer AWS Lambda function ARN"
     Value: !GetAtt LambdaKafkaConsumerJavaFunction.Arn
   ConsumerLogGroupName:
     Description: "Amazon CloudWatch Logs log group the consumer writes to"

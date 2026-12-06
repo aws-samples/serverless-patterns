@@ -1,4 +1,4 @@
-//Lambda Runtime delivers a batch of messages to the lambda function
+//The AWS Lambda runtime delivers a batch of messages to the Lambda function
 //Each batch of messages has two fields EventSource and EventSourceARN
 //Each batch of messages also has a field called Records
 //The Records is a map with multiple keys and values
@@ -10,6 +10,11 @@ To simplify representing a batch of Kafka messages as a list of messages
 We have created a Java class called KafkaMessage under the models package
 Here we are mapping the structure of an incoming Kafka event to a list of
 objects of the KafkaMessage class
+
+A record that fails is reported back in batchItemFailures (the event source
+mapping has FunctionResponseTypes: ReportBatchItemFailures), so Lambda retries
+only the failed records. After MaximumRetryAttempts, the event source mapping
+writes them to the on-failure destination topic (<topic>-dlq).
 */
 
 package com.amazonaws.services.lambda.samples.events.msk;
@@ -28,6 +33,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -37,14 +43,29 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 
-public class HandlerMSK implements RequestHandler<KafkaEvent, String>{
+public class HandlerMSK implements RequestHandler<KafkaEvent, Map<String, Object>>{
 	//We initialize an empty list of the KafkaMessage class
 	List<KafkaMessage> listOfMessages = new ArrayList<KafkaMessage>();
 	Gson gson = new GsonBuilder().setPrettyPrinting().create();
-	// The DynamoDB table to persist messages to is supplied via an environment
+	// The Amazon DynamoDB table to persist messages to is supplied via an environment
 	// variable. When it is not set (e.g. local unit tests) DynamoDB is skipped.
-	private static final String TABLE_NAME = System.getenv("DYNAMODB_TABLE_NAME");
+	private static final String ENV_TABLE_NAME = System.getenv("DYNAMODB_TABLE_NAME");
 	private static DynamoDbClient ddbClient;
+	private final String tableName;
+	// Writes one item to the table. A field rather than a direct client call so
+	// that unit tests can substitute a fake table.
+	private final Consumer<Map<String, AttributeValue>> putItem;
+
+	public HandlerMSK() {
+		this.tableName = ENV_TABLE_NAME;
+		this.putItem = item -> ddb().putItem(PutItemRequest.builder().tableName(tableName).item(item).build());
+	}
+
+	// For unit tests: a table name and a fake put-item.
+	HandlerMSK(String tableName, Consumer<Map<String, AttributeValue>> putItem) {
+		this.tableName = tableName;
+		this.putItem = putItem;
+	}
 	// `sam local invoke` sets AWS_SAM_LOCAL=true. Local runs write to DynamoDB Local
 	// (started by scripts/local_dynamodb.sh) so they never touch the real table.
 	private static final String LOCAL_DYNAMODB_ENDPOINT = "http://dynamodb-local:8000";
@@ -60,9 +81,9 @@ public class HandlerMSK implements RequestHandler<KafkaEvent, String>{
 		return ddbClient;
 	}
 	@Override
-	public String handleRequest(KafkaEvent event, Context context) {
+	public Map<String, Object> handleRequest(KafkaEvent event, Context context) {
 		LambdaLogger logger = context.getLogger();
-		String response = new String("200 OK");
+		List<Map<String, Object>> batchItemFailures = new ArrayList<Map<String, Object>>();
 		this.listOfMessages = new ArrayList<KafkaMessage>();
 		//Incoming KafkaEvent object has a property called records that is a map
 		//Each key in the map is a combination of a topic and a partition
@@ -127,61 +148,79 @@ public class HandlerMSK implements RequestHandler<KafkaEvent, String>{
 				// Log where the record came from, not its payload, which may hold personal data.
 				logger.log("Received this message from Kafka - topic=" + thisMessage.getTopic()
 						+ ", partition=" + thisMessage.getPartition() + ", offset=" + thisMessage.getOffset() + "\n");
-				// Persist the Kafka metadata and the parsed JSON payload fields to DynamoDB
-				writeToDynamoDb(thisMessage, logger);
+				// Persist the Kafka metadata and the parsed JSON payload fields to DynamoDB.
+				// Report a record that fails; the rest of the batch still succeeds.
+				try {
+					writeToDynamoDb(thisMessage, logger);
+				} catch (RuntimeException e) {
+					logger.log("Failed to process record topic=" + thisMessage.getTopic()
+							+ ", partition=" + thisMessage.getPartition() + ", offset=" + thisMessage.getOffset()
+							+ ": " + e + "\n");
+					Map<String, Object> itemIdentifier = new HashMap<String, Object>();
+					itemIdentifier.put("partition", thisMessage.getTopic() + "-" + thisMessage.getPartition());
+					itemIdentifier.put("offset", thisMessage.getOffset());
+					Map<String, Object> failure = new HashMap<String, Object>();
+					failure.put("itemIdentifier", itemIdentifier);
+					batchItemFailures.add(failure);
+				}
 			}
 		}
+		// Partial batch response: an empty list means the whole batch succeeded.
+		Map<String, Object> response = new HashMap<String, Object>();
+		response.put("batchItemFailures", batchItemFailures);
 		return response;
 	}
 
 	/*
-	 * Writes one Kafka message to DynamoDB: the Kafka metadata (topic, partition,
+	 * Writes one Kafka message to Amazon DynamoDB: the Kafka metadata (topic, partition,
 	 * offset, timestamp, timestampType, key) plus every top-level field of the
 	 * decoded JSON payload (firstName, lastName, email, ...). The item is keyed by
 	 * topicPartition (partition key) + offset (sort key). Skipped when the
-	 * DYNAMODB_TABLE_NAME environment variable is not set.
+	 * DYNAMODB_TABLE_NAME environment variable is not set. Throws if the write
+	 * fails, so the caller can report the record in batchItemFailures.
 	 */
 	private void writeToDynamoDb(KafkaMessage message, LambdaLogger logger) {
-		if (null == TABLE_NAME || TABLE_NAME.isEmpty()) {
+		if (null == tableName || tableName.isEmpty()) {
 			return;
 		}
+		Map<String, AttributeValue> item = new HashMap<String, AttributeValue>();
+		// Kafka metadata
+		item.put("topicPartition", AttributeValue.fromS(message.getTopic() + "-" + message.getPartition()));
+		item.put("offset", AttributeValue.fromN(Long.toString(message.getOffset())));
+		item.put("topic", AttributeValue.fromS(message.getTopic()));
+		item.put("partition", AttributeValue.fromN(Integer.toString(message.getPartition())));
+		item.put("timestamp", AttributeValue.fromN(Long.toString(message.getTimestamp())));
+		if (null != message.getTimestampType()) {
+			item.put("timestampType", AttributeValue.fromS(message.getTimestampType()));
+		}
+		if (null != message.getDecodedKey()) {
+			item.put("key", AttributeValue.fromS(message.getDecodedKey()));
+		}
+		if (null != message.getDecodedValue()) {
+			item.put("value", AttributeValue.fromS(message.getDecodedValue()));
+		}
+		// Parse the decoded value as JSON and store each top-level field as its own attribute
 		try {
-			Map<String, AttributeValue> item = new HashMap<String, AttributeValue>();
-			// Kafka metadata
-			item.put("topicPartition", AttributeValue.fromS(message.getTopic() + "-" + message.getPartition()));
-			item.put("offset", AttributeValue.fromN(Long.toString(message.getOffset())));
-			item.put("topic", AttributeValue.fromS(message.getTopic()));
-			item.put("partition", AttributeValue.fromN(Integer.toString(message.getPartition())));
-			item.put("timestamp", AttributeValue.fromN(Long.toString(message.getTimestamp())));
-			if (null != message.getTimestampType()) {
-				item.put("timestampType", AttributeValue.fromS(message.getTimestampType()));
-			}
-			if (null != message.getDecodedKey()) {
-				item.put("key", AttributeValue.fromS(message.getDecodedKey()));
-			}
-			if (null != message.getDecodedValue()) {
-				item.put("value", AttributeValue.fromS(message.getDecodedValue()));
-			}
-			// Parse the decoded value as JSON and store each top-level field as its own attribute
-			try {
-				JsonElement parsed = JsonParser.parseString(message.getDecodedValue());
-				if (parsed.isJsonObject()) {
-					for (Map.Entry<String, JsonElement> field : parsed.getAsJsonObject().entrySet()) {
-						if (field.getValue().isJsonPrimitive()) {
-							item.put(field.getKey(), AttributeValue.fromS(field.getValue().getAsString()));
-						}
+			JsonElement parsed = JsonParser.parseString(message.getDecodedValue());
+			if (parsed.isJsonObject()) {
+				for (Map.Entry<String, JsonElement> field : parsed.getAsJsonObject().entrySet()) {
+					// Never let a payload field overwrite the key or metadata
+					// attributes: "offset" is the table's numeric sort key, so a
+					// string there would fail the write.
+					if (item.containsKey(field.getKey())) {
+						continue;
+					}
+					if (field.getValue().isJsonPrimitive()) {
+						item.put(field.getKey(), AttributeValue.fromS(field.getValue().getAsString()));
 					}
 				}
-			} catch (RuntimeException jsonEx) {
-				// Not a JSON payload - the raw value is already stored under "value"
 			}
-			ddb().putItem(PutItemRequest.builder().tableName(TABLE_NAME).item(item).build());
-			logger.log("Wrote message to DynamoDB table " + TABLE_NAME
-					+ " (topicPartition=" + message.getTopic() + "-" + message.getPartition()
-					+ ", offset=" + message.getOffset() + ")");
-		} catch (Exception e) {
-			logger.log("ERROR writing to DynamoDB table " + TABLE_NAME + ": " + e.getMessage());
-			throw e;
+		} catch (RuntimeException jsonEx) {
+			// Not a JSON payload - the raw value is already stored under "value"
 		}
+		putItem.accept(item);
+		logger.log("Wrote message to DynamoDB table " + tableName
+				+ " (topicPartition=" + message.getTopic() + "-" + message.getPartition()
+				+ ", offset=" + message.getOffset() + ")");
 	}
 }
