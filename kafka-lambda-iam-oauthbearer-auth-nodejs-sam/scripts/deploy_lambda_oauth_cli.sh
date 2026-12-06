@@ -59,6 +59,10 @@ CONSUMER_GROUP="${CONSUMER_GROUP:-lambda-iam-oauth-consumer}"
 POLLER_GROUP="${POLLER_GROUP:-${CONSUMER_GROUP}-cell1}"
 BATCH_SIZE="${BATCH_SIZE:-10}"
 DDB_TABLE_NAME="${DDB_TABLE_NAME:-${PATTERN_PREFIX}-cli-messages}"
+# Error handling: records that still fail after MAX_RETRIES retries go to this
+# topic on the same cluster (the client instance creates <topic>-dlq at boot).
+MAX_RETRIES="${MAX_RETRIES:-3}"
+DLQ_TOPIC="${DLQ_TOPIC:-${TOPIC}-dlq}"
 if [ ${#FUNCTION_NAME} -gt 59 ]; then
   echo "ERROR: FUNCTION_NAME '$FUNCTION_NAME' is longer than 59 characters (IAM role names, which"
   echo "       add '-role', max out at 64). Set FUNCTION_NAME to something shorter."
@@ -160,18 +164,20 @@ aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name dynamodb-write --
     {\"Effect\":\"Allow\",\"Action\":[\"dynamodb:PutItem\",\"dynamodb:BatchWriteItem\"],\"Resource\":\"$DDB_TABLE_ARN\"}
   ]}"
 
-# Grant the poller READ on the topic + consumer groups. The poller's web-identity
-# token subject is its execution role ARN, so that is the Kafka principal. ACLs
+# Grant the poller READ on the topic + consumer groups, and WRITE on the
+# on-failure destination topic. The poller's web-identity token subject is its
+# execution role ARN, so that is the Kafka principal. ACLs
 # are set over the brokers' internal PLAINTEXT listener (ANONYMOUS is a broker
 # super user there), which requires this to run on the client EC2 instance.
 KAFKA_HOME="${KAFKA_HOME:-/home/ec2-user/kafka}"
 INTERNAL_BOOTSTRAP="${INTERNAL_BOOTSTRAP:-$(echo "$BOOTSTRAP_SERVERS" | sed 's/:9092/:9094/g')}"
 if [ -x "$KAFKA_HOME/bin/kafka-acls.sh" ]; then
-  echo "Granting poller principal READ (User:$ROLE_ARN) via the internal listener..."
+  echo "Granting poller principal READ and DLQ WRITE (User:$ROLE_ARN) via the internal listener..."
   "$KAFKA_HOME"/bin/kafka-acls.sh --bootstrap-server "$INTERNAL_BOOTSTRAP" --add --allow-principal "User:$ROLE_ARN" --operation Read --topic "$TOPIC" 2>/dev/null || true
   "$KAFKA_HOME"/bin/kafka-acls.sh --bootstrap-server "$INTERNAL_BOOTSTRAP" --add --allow-principal "User:$ROLE_ARN" --operation Read --group '*' 2>/dev/null || true
+  "$KAFKA_HOME"/bin/kafka-acls.sh --bootstrap-server "$INTERNAL_BOOTSTRAP" --add --allow-principal "User:$ROLE_ARN" --operation Write --topic "$DLQ_TOPIC" 2>/dev/null || true
 else
-  echo "NOTE: kafka-acls.sh not found; grant the poller READ manually (principal User:$ROLE_ARN)."
+  echo "NOTE: kafka-acls.sh not found; grant the poller READ on $TOPIC and WRITE on $DLQ_TOPIC manually (principal User:$ROLE_ARN)."
 fi
 
 # ------------------------- Create/update the function ------------------------
@@ -225,7 +231,10 @@ if aws lambda create-event-source-mapping --region "$REGION" \
   ]" \
   --provisioned-poller-config "{\"PollerGroupName\":\"$POLLER_GROUP\",\"MinimumPollers\":1,\"MaximumPollers\":1}" \
   --starting-position TRIM_HORIZON \
-  --batch-size "$BATCH_SIZE"; then esm_created=true; break; fi
+  --batch-size "$BATCH_SIZE" \
+  --function-response-types ReportBatchItemFailures \
+  --maximum-retry-attempts "$MAX_RETRIES" \
+  --destination-config "{\"OnFailure\":{\"Destination\":\"kafka://$DLQ_TOPIC\"}}"; then esm_created=true; break; fi
   echo "  ESM create attempt $attempt failed (often IAM role/policy propagation); retrying in 15s..."; sleep 15
 done
 [ "$esm_created" = true ] || { echo "ERROR: event source mapping not created after retries"; exit 1; }

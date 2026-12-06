@@ -1,9 +1,14 @@
 // Turns the Kafka client.properties file written by refresh_token.sh into a
-// KafkaJS client config. Both the SASL/OAUTHBEARER patterns (static Cognito / AWS
-// web-identity token embedded in the properties file) and the MSK IAM pattern
-// (token minted on demand by the AWS MSK IAM SASL signer) are supported, so the
-// producer/consumer code is identical across all three patterns.
-import { readFileSync, existsSync } from "node:fs";
+// KafkaJS client config that authenticates to the self-managed brokers with
+// SASL/OAUTHBEARER. The token is the AWS STS web identity token that
+// refresh_token.sh minted for the admin, producer or consumer role and embedded in
+// the properties file's JAAS config, so each client keeps its own Kafka principal.
+//
+// TLS trusts the brokers' self-signed certificate (the CA PEM on the client
+// instance) with hostname verification on. The certificate carries the three broker
+// IPs as SANs, the same addresses bootstrap.servers and the advertised listeners
+// use, so the default check passes.
+import { readFileSync } from "node:fs";
 
 function loadProperties(path) {
   const props = {};
@@ -18,40 +23,15 @@ function loadProperties(path) {
 
 export function clientConfig(propertiesFile) {
   const props = loadProperties(propertiesFile);
-  const config = { brokers: props["bootstrap.servers"].split(",") };
-
-  // TLS trust anchor: self-managed brokers present a self-signed cert whose CA PEM
-  // sits on the client instance; MSK presents a publicly-trusted Amazon cert, so we
-  // fall back to the default system trust store. The self-signed cert carries the
-  // broker IPs as SANs, but skip hostname checking to stay robust if a broker is
-  // reached by an address not listed in the SANs.
   const caCert = process.env.KAFKA_CA_CERT || "/home/ec2-user/kafka.crt";
-  if (existsSync(caCert)) {
-    config.ssl = { ca: [readFileSync(caCert, "utf-8")], checkServerIdentity: () => undefined };
-  } else {
-    config.ssl = true;
+  const tokenMatch = (props["sasl.jaas.config"] || "").match(/oauth\.access\.token="([^"]+)"/);
+  if (!tokenMatch) {
+    throw new Error(`${propertiesFile} has no oauth.access.token; run refresh_token.sh to write it`);
   }
-
-  const region = process.env.AWS_REGION || "us-west-2";
-  const jaas = props["sasl.jaas.config"] || "";
-  const tokenMatch = jaas.match(/oauth\.access\.token="([^"]+)"/);
-  if (tokenMatch) {
-    const token = tokenMatch[1];
-    config.sasl = { mechanism: "oauthbearer", oauthBearerProvider: async () => ({ value: token }) };
-  } else {
-    // MSK IAM: mint an OAUTHBEARER token via the AWS signer, honoring an awsRoleArn
-    // from the JAAS config if present.
-    const roleMatch = jaas.match(/awsRoleArn="([^"]+)"/);
-    config.sasl = {
-      mechanism: "oauthbearer",
-      oauthBearerProvider: async () => {
-        const signer = await import("aws-msk-iam-sasl-signer-js");
-        const { token } = roleMatch
-          ? await signer.generateAuthTokenFromRole({ region, awsRoleArn: roleMatch[1] })
-          : await signer.generateAuthToken({ region });
-        return { value: token };
-      },
-    };
-  }
-  return config;
+  const token = tokenMatch[1];
+  return {
+    brokers: props["bootstrap.servers"].split(","),
+    ssl: { ca: [readFileSync(caCert, "utf-8")] },
+    sasl: { mechanism: "oauthbearer", oauthBearerProvider: async () => ({ value: token }) },
+  };
 }
