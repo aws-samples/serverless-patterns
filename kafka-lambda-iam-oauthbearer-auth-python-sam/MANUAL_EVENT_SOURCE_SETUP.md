@@ -49,12 +49,15 @@ private-CA certificates — what this pattern's brokers use — require it.
 
 | Setting | Value | Why |
 |---|---|---|
-| Event source type | Self-managed Apache Kafka | Not the MSK type |
+| Event source type | Self-managed Apache Kafka | Not the Amazon MSK type |
 | Bootstrap servers | `10.0.1.10:9092,10.0.2.10:9092,10.0.3.10:9092` | The SASL_SSL/OAUTHBEARER port |
 | Topic name | `KafkaIamOAuthBearerLambdaTopic` | One topic per mapping |
 | Consumer group ID | `lambda-iam-oauth-consumer` | Lambda joins Kafka as this consumer group |
 | Batch size | `10` | Messages per invocation of your function |
 | Starting position | `TRIM_HORIZON` | Oldest available message. `LATEST` for new messages only |
+| Report batch item failures | On (`ReportBatchItemFailures`) | The function returns only the records that failed, so only those are retried |
+| Retry attempts | `3` | The default is unlimited, which stalls the partition on a record that always fails |
+| On-failure destination | Kafka topic `KafkaIamOAuthBearerLambdaTopic-dlq` (`kafka://KafkaIamOAuthBearerLambdaTopic-dlq` in the CLI) | Where records go once the retries are used up. Must be on the same cluster, and needs provisioned mode |
 
 Then the source access configurations — six entries:
 
@@ -91,7 +94,7 @@ The poller uses your function's execution role, so the role needs:
   `ec2:DescribeVpcs`.
 - Whatever your code needs — here, `dynamodb:PutItem` and `dynamodb:BatchWriteItem` on the table.
 
-## Grant the role READ in Kafka too
+## Grant the role Kafka ACLs too
 
 IAM says what the role can do in AWS. **Kafka ACLs** say what the authenticated principal can do on
 the cluster. You need both, and the Kafka half is easy to forget.
@@ -111,6 +114,17 @@ kafka-acls.sh --bootstrap-server <internal-listener> --add \
 
 The consumer-group ACL matters as much as the topic one. A consumer that can read the topic but
 can't join a group still fails.
+
+The on-failure destination needs one more ACL. Lambda writes failed records to the `-dlq` topic as
+the same principal it reads with, so give that principal `Write` on it:
+
+```bash
+kafka-acls.sh --bootstrap-server <internal-listener> --add \
+  --allow-principal "User:arn:aws:iam::123456789012:role/kafka-iam-oauth-consumer-role" \
+  --operation Write --topic KafkaIamOAuthBearerLambdaTopic-dlq
+```
+
+Create the topic before you create the mapping; the client instance creates it at boot.
 
 ## Provisioned pollers
 
@@ -141,3 +155,7 @@ aws lambda update-event-source-mapping --uuid <uuid> --enabled
 
 It isn't a mistake in your configuration.
 The other two patterns in this set don't have it.
+
+If records that keep failing never show up in the `-dlq` topic, the topic doesn't exist, or the
+principal is missing its `Write` ACL on it. Check both with `kafka-topics.sh --describe` and
+`kafka-acls.sh --list --topic KafkaIamOAuthBearerLambdaTopic-dlq` over the internal listener.

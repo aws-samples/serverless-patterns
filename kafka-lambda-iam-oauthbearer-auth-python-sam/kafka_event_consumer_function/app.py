@@ -6,7 +6,12 @@
 #
 # This handler flattens that structure into a list of simple message dicts,
 # logs each one, and (when the DYNAMODB_TABLE_NAME environment variable is set)
-# writes the Kafka metadata plus the parsed JSON payload fields to DynamoDB.
+# writes the Kafka metadata plus the parsed JSON payload fields to Amazon DynamoDB.
+#
+# A record that fails is reported back in batchItemFailures (the event source
+# mapping has FunctionResponseTypes: ReportBatchItemFailures), so Lambda retries
+# only the failed records. After MaximumRetryAttempts, the event source mapping
+# writes them to the on-failure destination topic (<topic>-dlq).
 import base64
 import json
 import os
@@ -94,6 +99,11 @@ def _write_to_dynamodb(message):
         parsed = json.loads(message["decodedValue"])
         if isinstance(parsed, dict):
             for field_key, field_value in parsed.items():
+                # Never let a payload field overwrite the key or metadata
+                # attributes: "offset" is the table's numeric sort key, so a
+                # string there would fail the write.
+                if field_key in item:
+                    continue
                 if isinstance(field_value, (str, int, float, bool)):
                     item[field_key] = str(field_value)
     except (ValueError, TypeError):
@@ -105,10 +115,19 @@ def _write_to_dynamodb(message):
 
 
 def lambda_handler(event, context):
-    messages = parse_records(event)
-    for message in messages:
+    failures = []
+    for message in parse_records(event):
         # Log where the record came from, not its payload, which may hold personal data.
         print(f"Received this message from Kafka - topic={message['topic']}, "
               f"partition={message['partition']}, offset={message['offset']}")
-        _write_to_dynamodb(message)
-    return "200 OK"
+        try:
+            _write_to_dynamodb(message)
+        except Exception as exc:  # report this record; the rest of the batch succeeds
+            print(f"Failed to process record topic={message['topic']}, "
+                  f"partition={message['partition']}, offset={message['offset']}: {exc!r}")
+            failures.append({"itemIdentifier": {
+                "partition": f"{message['topic']}-{message['partition']}",
+                "offset": int(message["offset"]),
+            }})
+    # Partial batch response: an empty list means the whole batch succeeded.
+    return {"batchItemFailures": failures}
