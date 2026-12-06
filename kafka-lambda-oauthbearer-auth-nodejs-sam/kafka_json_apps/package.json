@@ -1,7 +1,7 @@
 {
   "name": "kafka-json-apps",
   "version": "1.0.0",
-  "description": "Faker-based Kafka JSON producer/consumer over SASL/OAUTHBEARER",
+  "description": "Faker-based Apache Kafka JSON producer and consumer over SASL/OAUTHBEARER with Amazon Cognito access tokens",
   "type": "module",
   "dependencies": {
     "kafkajs": "^2.2.4",

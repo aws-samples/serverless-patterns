@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import { parseRecords, lambdaHandler } from "../app.mjs";
+import { parseRecords, lambdaHandler, setPutItemForTesting } from "../app.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const event = JSON.parse(readFileSync(path.join(here, "..", "..", "events", "event.json"), "utf-8"));
@@ -26,7 +26,40 @@ test("parseRecords flattens and base64-decodes the batch", () => {
   assert.equal(messages[1].decodedKey, "robert96@example.org");
 });
 
-test("handler returns 200 OK and skips DynamoDB when no table is set", async () => {
+test("handler reports no failures and skips DynamoDB when no table is set", async () => {
   delete process.env.DYNAMODB_TABLE_NAME;
-  assert.equal(await lambdaHandler(event), "200 OK");
+  assert.deepEqual(await lambdaHandler(event), { batchItemFailures: [] });
+});
+
+test("handler reports only the records that failed", async (t) => {
+  process.env.DYNAMODB_TABLE_NAME = "test-table";
+  const written = [];
+  setPutItemForTesting(async ({ Item }) => {
+    if (Item.offset.N === "209") throw new Error("simulated DynamoDB failure");
+    written.push(Item);
+  });
+  t.after(() => { setPutItemForTesting(null); delete process.env.DYNAMODB_TABLE_NAME; });
+  const result = await lambdaHandler(event);
+  assert.deepEqual(result, {
+    batchItemFailures: [{ itemIdentifier: { partition: "KafkaOAuthBearerLambdaTopic-1", offset: 209 } }],
+  });
+  assert.equal(written.length, 9);
+});
+
+test("payload fields do not overwrite the key or metadata attributes", async (t) => {
+  process.env.DYNAMODB_TABLE_NAME = "test-table";
+  const written = [];
+  setPutItemForTesting(async ({ Item }) => { written.push(Item); });
+  t.after(() => { setPutItemForTesting(null); delete process.env.DYNAMODB_TABLE_NAME; });
+  const [first] = Object.values(event.records)[0];
+  const payload = JSON.stringify({ offset: "abc", topic: "x", topicPartition: "y", partition: "z", firstName: "Ana" });
+  const record = { ...first, value: Buffer.from(payload).toString("base64") };
+  const result = await lambdaHandler({ records: { "KafkaOAuthBearerLambdaTopic-1": [record] } });
+  assert.deepEqual(result, { batchItemFailures: [] });
+  const item = written[0];
+  assert.deepEqual(item.offset, { N: "208" });
+  assert.deepEqual(item.topic, { S: "KafkaOAuthBearerLambdaTopic" });
+  assert.deepEqual(item.partition, { N: "1" });
+  assert.deepEqual(item.topicPartition, { S: "KafkaOAuthBearerLambdaTopic-1" });
+  assert.deepEqual(item.firstName, { S: "Ana" });
 });
