@@ -94,9 +94,10 @@ else:
     s = s.rstrip("\n") + f"\n\n{hdr}\n" + "".join(f"{k} = {v}\n" for k, v in want.items())
 open(path, "w").write(s)
 PY
-# Also give `sam deploy` the tag the client instance's IAM role looks for on SAM
-# stacks (kafka-sample=<prefix>), and a default stack name (SAM's own default is
-# sam-app). The stack name can be anything; the tag is what matters.
+# Also give `sam deploy` a default stack name, $STACK_NAME-sam (SAM's own default
+# is sam-app). The client instance's IAM role only manages stacks named
+# $STACK_NAME-<anything>, so keep that prefix if you pick another name. The
+# kafka-sample=<prefix> tag marks the stack as part of this sample.
 python3 - "$PATTERN_DIR/samconfig.toml" "$STACK_NAME-sam" "kafka-sample=$PATTERN_PREFIX" <<'PY'
 import re, sys
 path, stack, tag = sys.argv[1], sys.argv[2], sys.argv[3]
