@@ -4,7 +4,12 @@
 //
 // This handler flattens that structure into a list of message objects, logs each
 // one, and (when DYNAMODB_TABLE_NAME is set) writes the Kafka metadata plus the
-// parsed JSON payload fields to DynamoDB.
+// parsed JSON payload fields to Amazon DynamoDB.
+//
+// A record that fails is reported back in batchItemFailures (the event source
+// mapping has FunctionResponseTypes: ReportBatchItemFailures), so Lambda retries
+// only the failed records. After MaximumRetryAttempts, the event source mapping
+// writes them to the on-failure destination topic (<topic>-dlq).
 //
 // The AWS SDK v3 is included in the Lambda Node.js managed runtime and is imported
 // lazily, so this module (and its unit tests) load without the SDK present.
@@ -24,6 +29,9 @@ async function putItem(params) {
   }
   await _client.send(new _sdk.PutItemCommand(params));
 }
+
+// The table write, behind an object so that unit tests can substitute a fake table.
+export const deps = { putItem };
 
 function decode(value) {
   // Kafka record keys and values arrive base64-encoded.
@@ -77,24 +85,38 @@ async function writeToDynamoDb(message) {
     const parsed = JSON.parse(message.decodedValue);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       for (const [k, v] of Object.entries(parsed)) {
+        // Never let a payload field overwrite the key or metadata attributes:
+        // "offset" is the table's numeric sort key, so a string there would fail
+        // the write.
+        if (Object.hasOwn(item, k)) continue;
         if (["string", "number", "boolean"].includes(typeof v)) item[k] = { S: String(v) };
       }
     }
   } catch {
     // Not a JSON payload - the raw value is already stored under "value".
   }
-  await putItem({ TableName: tableName, Item: item });
+  await deps.putItem({ TableName: tableName, Item: item });
   console.log(`Wrote message to DynamoDB table ${tableName} `
     + `(topicPartition=${item.topicPartition.S}, offset=${item.offset.N})`);
 }
 
 export const lambdaHandler = async (event) => {
-  const messages = parseRecords(event);
-  for (const message of messages) {
+  const batchItemFailures = [];
+  for (const message of parseRecords(event)) {
     // Log where the record came from, not its payload, which may hold personal data.
     console.log(`Received this message from Kafka - topic=${message.topic}, `
       + `partition=${message.partition}, offset=${message.offset}`);
-    await writeToDynamoDb(message);
+    try {
+      await writeToDynamoDb(message);
+    } catch (err) {
+      // Report this record; the rest of the batch still succeeds.
+      console.error(`Failed to process record topic=${message.topic}, `
+        + `partition=${message.partition}, offset=${message.offset}: ${err}`);
+      batchItemFailures.push({
+        itemIdentifier: { partition: `${message.topic}-${message.partition}`, offset: Number(message.offset) },
+      });
+    }
   }
-  return "200 OK";
+  // Partial batch response: an empty list means the whole batch succeeded.
+  return { batchItemFailures };
 };

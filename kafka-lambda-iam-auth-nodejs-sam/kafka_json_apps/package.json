@@ -1,7 +1,7 @@
 {
   "name": "kafka-json-apps",
   "version": "1.0.0",
-  "description": "Faker-based Kafka JSON producer/consumer over MSK IAM (SASL/OAUTHBEARER)",
+  "description": "Faker-based Kafka JSON producer/consumer for Amazon MSK with IAM authentication (SASL/OAUTHBEARER)",
   "type": "module",
   "dependencies": {
     "kafkajs": "^2.2.4",

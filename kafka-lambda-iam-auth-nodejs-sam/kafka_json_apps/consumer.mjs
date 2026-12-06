@@ -1,6 +1,6 @@
 // Consumes JSON messages from a Kafka topic and prints each one parsed and
-// pretty-printed, using SASL/OAUTHBEARER authentication (the token comes from the
-// properties file written by refresh_token.sh).
+// pretty-printed, authenticating to Amazon MSK with IAM (see kafkaConfig.mjs; the
+// role comes from the properties file written by refresh_token.sh).
 //
 // Usage: node consumer.mjs <properties-file> <topic> [group-id]
 import { Kafka } from "kafkajs";

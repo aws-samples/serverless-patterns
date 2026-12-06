@@ -55,6 +55,10 @@ CONSUMER_GROUP="${CONSUMER_GROUP:-lambda-iam-consumer}"
 POLLER_GROUP="${POLLER_GROUP:-${CONSUMER_GROUP}-cell1}"
 BATCH_SIZE="${BATCH_SIZE:-10}"
 DDB_TABLE_NAME="${DDB_TABLE_NAME:-${PATTERN_PREFIX}-cli-messages}"
+# Error handling: records that still fail after MAX_RETRIES retries go to this
+# topic on the same cluster (the client instance creates <topic>-dlq at boot).
+MAX_RETRIES="${MAX_RETRIES:-3}"
+DLQ_TOPIC="${DLQ_TOPIC:-${TOPIC}-dlq}"
 if [ ${#FUNCTION_NAME} -gt 59 ]; then
   echo "ERROR: FUNCTION_NAME '$FUNCTION_NAME' is longer than 59 characters (IAM role names, which"
   echo "       add '-role', max out at 64). Set FUNCTION_NAME to something shorter."
@@ -90,6 +94,7 @@ BOOTSTRAP_SERVERS="${BOOTSTRAP_SERVERS:-$(aws kafka get-bootstrap-brokers --regi
 CLUSTER_RES="$(echo "$MSK_CLUSTER_ARN" | cut -d/ -f1-2)/*"
 TOPIC_RES="${CLUSTER_RES/:cluster\//:topic\/}"
 GROUP_RES="${CLUSTER_RES/:cluster\//:group\/}"
+DLQ_TOPIC_RES="$(echo "$MSK_CLUSTER_ARN" | sed 's|:cluster/|:topic/|' | cut -d/ -f1-2)/*/$DLQ_TOPIC"
 
 # ------------------------------ Package the zip ------------------------------
 # The consumer only uses the AWS SDK v3 (already in the Lambda Node.js runtime),
@@ -124,12 +129,14 @@ fi
 ROLE_ARN=$(aws iam get-role --role-name "$ROLE_NAME" --query 'Role.Arn' --output text)
 
 # The poller creates ENIs and authenticates to MSK with the execution role's
-# IAM identity (SASL/AWS_MSK_IAM): grant read access on the cluster/topic/group.
+# IAM identity (SASL/AWS_MSK_IAM): grant read access on the cluster/topic/group,
+# and write access on the on-failure destination topic.
 aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name kafka-esm-access --policy-document "{
   \"Version\":\"2012-10-17\",\"Statement\":[
     {\"Effect\":\"Allow\",\"Action\":[\"ec2:CreateNetworkInterface\",\"ec2:DescribeNetworkInterfaces\",\"ec2:DeleteNetworkInterface\",\"ec2:DescribeSecurityGroups\",\"ec2:DescribeSubnets\",\"ec2:DescribeVpcs\"],\"Resource\":\"*\"},
     {\"Effect\":\"Allow\",\"Action\":[\"kafka-cluster:Connect\",\"kafka-cluster:DescribeCluster\"],\"Resource\":\"$CLUSTER_RES\"},
     {\"Effect\":\"Allow\",\"Action\":[\"kafka-cluster:DescribeTopic\",\"kafka-cluster:ReadData\"],\"Resource\":\"$TOPIC_RES\"},
+    {\"Effect\":\"Allow\",\"Action\":[\"kafka-cluster:DescribeTopic\",\"kafka-cluster:WriteData\"],\"Resource\":\"$DLQ_TOPIC_RES\"},
     {\"Effect\":\"Allow\",\"Action\":[\"kafka-cluster:AlterGroup\",\"kafka-cluster:DescribeGroup\"],\"Resource\":\"$GROUP_RES\"}
   ]}"
 aws iam put-role-policy --role-name "$ROLE_NAME" --policy-name dynamodb-write --policy-document "{
@@ -181,7 +188,10 @@ if aws lambda create-event-source-mapping --region "$REGION" \
   ]" \
   --provisioned-poller-config "{\"PollerGroupName\":\"$POLLER_GROUP\",\"MinimumPollers\":1,\"MaximumPollers\":1}" \
   --starting-position TRIM_HORIZON \
-  --batch-size "$BATCH_SIZE"; then esm_created=true; break; fi
+  --batch-size "$BATCH_SIZE" \
+  --function-response-types ReportBatchItemFailures \
+  --maximum-retry-attempts "$MAX_RETRIES" \
+  --destination-config "{\"OnFailure\":{\"Destination\":\"kafka://$DLQ_TOPIC\"}}"; then esm_created=true; break; fi
   echo "  ESM create attempt $attempt failed (often IAM role/policy propagation); retrying in 15s..."; sleep 15
 done
 [ "$esm_created" = true ] || { echo "ERROR: event source mapping not created after retries"; exit 1; }

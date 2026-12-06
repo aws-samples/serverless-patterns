@@ -1,6 +1,6 @@
-// Publishes a given number of JSON "person" messages to a Kafka topic, using
-// SASL/OAUTHBEARER authentication (the token comes from the properties file written
-// by refresh_token.sh).
+// Publishes a given number of JSON "person" messages to a Kafka topic,
+// authenticating to Amazon MSK with IAM (see kafkaConfig.mjs; the role comes from
+// the properties file written by refresh_token.sh).
 //
 // Usage: node producer.mjs <properties-file> <topic> <count>
 import { Kafka } from "kafkajs";
