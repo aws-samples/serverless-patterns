@@ -55,6 +55,9 @@ and then fail to authenticate.
 | Consumer group ID | `lambda-iam-consumer` | Lambda joins Kafka as this consumer group |
 | Batch size | `10` | Messages per invocation of your function |
 | Starting position | `TRIM_HORIZON` | Oldest available message. `LATEST` for new messages only |
+| Report batch item failures | On (`ReportBatchItemFailures`) | The function returns only the records that failed, so only those are retried |
+| Retry attempts | `3` | The default is unlimited, which stalls the partition on a record that always fails |
+| On-failure destination | Kafka topic `KafkaIamLambdaTopic-dlq` (`kafka://KafkaIamLambdaTopic-dlq` in the CLI) | Where records go once the retries are used up. Must be on the same cluster, and needs provisioned mode |
 
 Then the source access configurations — five entries, and notice how short the list is:
 
@@ -97,12 +100,22 @@ goes with which:
     },
     {
       "Effect": "Allow",
+      "Action": ["kafka-cluster:DescribeTopic", "kafka-cluster:WriteData"],
+      "Resource": "arn:aws:kafka:us-west-2:123456789012:topic/kafka-iam-cluster/*/KafkaIamLambdaTopic-dlq"
+    },
+    {
+      "Effect": "Allow",
       "Action": ["kafka-cluster:AlterGroup", "kafka-cluster:DescribeGroup"],
       "Resource": "arn:aws:kafka:us-west-2:123456789012:group/kafka-iam-cluster/*"
     }
   ]
 }
 ```
+
+The `WriteData` statement is for the on-failure destination. Lambda writes failed records to the
+`-dlq` topic with the same `IAM_AUTH` identity it reads with, so the execution role needs write
+access to that one topic. Create the topic before you create the mapping; the client instance
+creates it at boot.
 
 Three ARN prefixes — `cluster/`, `topic/`, `group/` — all built from the same cluster name. Topic
 actions on a cluster ARN won't work, and vice versa.
@@ -143,6 +156,7 @@ When something's wrong, the error message tells you which permission is missing:
 | `Access denied` at connect time | `kafka-cluster:Connect` on the cluster ARN, or you're on the wrong port |
 | `TopicAuthorizationException` | `kafka-cluster:ReadData` / `DescribeTopic` on the topic ARN |
 | `GroupAuthorizationException` | `kafka-cluster:AlterGroup` / `DescribeGroup` on the group ARN |
+| Failed records never reach the `-dlq` topic | The topic doesn't exist, or `kafka-cluster:WriteData` on it is missing |
 | Nothing at all, mapping stuck | Security group can't reach the brokers on 9098 |
 
 IAM changes can take a few seconds to take effect. If you just fixed a policy and the mapping still

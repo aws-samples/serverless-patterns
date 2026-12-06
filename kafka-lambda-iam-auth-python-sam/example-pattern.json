@@ -15,9 +15,6 @@
     },
     "gitHub": {
         "template": {
-            "repoURL": "https://github.com/aws-samples/serverless-patterns/tree/main/kafka-lambda-iam-auth-python-sam",
-            "templateURL": "serverless-patterns/kafka-lambda-iam-auth-python-sam",
-            "projectFolder": "kafka-lambda-iam-auth-python-sam",
             "templateFile": "template_original.yaml"
         }
     },
@@ -43,8 +40,11 @@
     },
     "deploy": {
         "text": [
-            "sam build",
-            "sam deploy --guided"
+            "Deploy the AWS CloudFormation template that creates the Amazon MSK cluster and the Amazon EC2 client instance: <code>aws cloudformation deploy --template-file MSKAndClientEC2.yaml --stack-name kafka-iam-python --capabilities CAPABILITY_IAM</code>",
+            "When the stack reaches CREATE_COMPLETE, connect to the Amazon EC2 client instance (KafkaClientInstance) through the EC2 Instance Connect Endpoint the stack created. At boot it writes <code>template.yaml</code> from <code>template_original.yaml</code> with this environment's values.",
+            "On the client instance: <code>cd ~/serverless-patterns/kafka-lambda-iam-auth-python-sam</code>",
+            "<code>sam build</code>",
+            "<code>sam deploy --guided --stack-name \"$STACK_NAME-sam\"</code>, accepting the defaults."
         ]
     },
     "testing": {

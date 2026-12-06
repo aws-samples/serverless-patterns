@@ -1,6 +1,7 @@
 """Consumes JSON messages from a Kafka topic and prints each one parsed and
-pretty-printed, using SASL/OAUTHBEARER authentication (the token comes from the
-properties file written by refresh_token.sh).
+pretty-printed, authenticating to Amazon MSK with IAM (see
+kafka_config.py; the role comes from the properties file written by
+refresh_token.sh).
 
 Usage: consumer.py <properties-file> <topic> [group-id]
 """

@@ -1,6 +1,6 @@
-"""Publishes a given number of JSON "person" messages to a Kafka topic, using
-SASL/OAUTHBEARER authentication (the token comes from the properties file written
-by refresh_token.sh).
+"""Publishes a given number of JSON "person" messages to a Kafka topic, authenticating
+to Amazon MSK with IAM (see kafka_config.py; the role comes from the properties
+file written by refresh_token.sh).
 
 Usage: producer.py <properties-file> <topic> <count>
 """
