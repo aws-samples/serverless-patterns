@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Lambda function that consumes from Amazon MSK, IAM authentication (IAM_AUTH).
-  The client EC2 instance writes template.yaml from this file, filling the
+  AWS Lambda function that consumes from Amazon MSK, IAM authentication (IAM_AUTH).
+  Records that still fail after the retry limit go to the <topic>-dlq topic.
+  The Amazon EC2 client instance writes template.yaml from this file, filling the
   placeholders with this environment's values.
 
 # More info about Globals: https://github.com/awslabs/serverless-application-model/blob/master/docs/globals.rst
@@ -47,6 +48,18 @@ Resources:
               MaximumPollers: 1
             Topics:
               - !Ref KafkaTopic
+            # Error handling. Kafka event sources retry a failed batch forever by
+            # default, which stalls the partition. Instead the handler reports the
+            # records that failed (partial batch response), Lambda retries only
+            # those, up to 3 times, and then writes them to the <topic>-dlq topic
+            # on the same cluster, with the same IAM_AUTH identity it reads with.
+            # Retry controls and a Kafka destination need provisioned mode (above).
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            MaximumRetryAttempts: 3
+            DestinationConfig:
+              OnFailure:
+                Destination: !Sub "kafka://${KafkaTopic}-dlq"
             KafkaBootstrapServers:
               - !Ref KafkaBootstrapServer1
               - !Ref KafkaBootstrapServer2
@@ -84,6 +97,13 @@ Resources:
           - kafka-cluster:DescribeTopic
           - kafka-cluster:ReadData
           Resource: !Sub "arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:topic/${MSKClusterName}/*"
+        # The on-failure destination: Lambda produces failed records to <topic>-dlq.
+        - Sid: MSKDeadLetterTopicWrite
+          Effect: Allow
+          Action:
+          - kafka-cluster:DescribeTopic
+          - kafka-cluster:WriteData
+          Resource: !Sub "arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:topic/${MSKClusterName}/*/${KafkaTopic}-dlq"
         - Sid: MSKGroupAccess
           Effect: Allow
           Action:
@@ -115,19 +135,21 @@ Resources:
 Parameters:
   KafkaTopic:
     Type: String
-    Description: Enter the name of the Kafka Topic the Lambda function will consume from
+    Description: >
+      Kafka topic the AWS Lambda function consumes from. Failed records go to
+      <topic>-dlq, which the client instance creates at boot.
     Default: KAFKA_TOPIC
   KafkaBootstrapServer1:
     Type: String
-    Description: First MSK broker bootstrap endpoint (host:port, IAM :9098)
+    Description: First Amazon MSK broker bootstrap endpoint (host:port, IAM :9098)
     Default: BOOTSTRAP_SERVER_1
   KafkaBootstrapServer2:
     Type: String
-    Description: Second MSK broker bootstrap endpoint (host:port, IAM :9098)
+    Description: Second Amazon MSK broker bootstrap endpoint (host:port, IAM :9098)
     Default: BOOTSTRAP_SERVER_2
   KafkaBootstrapServer3:
     Type: String
-    Description: Third MSK broker bootstrap endpoint (host:port, IAM :9098)
+    Description: Third Amazon MSK broker bootstrap endpoint (host:port, IAM :9098)
     Default: BOOTSTRAP_SERVER_3
   PrivateSubnetOne:
     Type: String
@@ -148,7 +170,7 @@ Parameters:
   DynamoDBTableName:
     Type: String
     Description: >
-      DynamoDB table the consumer writes to. A parameter rather than a !Ref to the
+      Amazon DynamoDB table the consumer writes to. A parameter rather than a !Ref to the
       table so that `sam local invoke` sees the real name too.
     Default: MESSAGES_TABLE_NAME
   ConsumerGroupId:
@@ -157,7 +179,7 @@ Parameters:
     Default: lambda-iam-consumer
   MSKClusterName:
     Type: String
-    Description: Name of the MSK cluster, used to scope the kafka-cluster IAM permissions
+    Description: Name of the Amazon MSK cluster, used to scope the kafka-cluster IAM permissions
     Default: MSK_CLUSTER_NAME
   SamplePrefix:
     Type: String
@@ -171,11 +193,11 @@ Parameters:
     Default: ROLE_BOUNDARY_ARN
 Outputs:
   LambdaKafkaConsumerJavaFunction:
-    Description: "Kafka consumer Lambda function ARN"
+    Description: "Kafka consumer AWS Lambda function ARN"
     Value: !GetAtt LambdaKafkaConsumerJavaFunction.Arn
   ConsumerLogGroupName:
     Description: "Amazon CloudWatch Logs log group the consumer writes to"
     Value: !Ref ConsumerLogGroup
   MessagesTableName:
-    Description: "DynamoDB table the consumer writes to"
+    Description: "Amazon DynamoDB table the consumer writes to"
     Value: !Ref MessagesTable

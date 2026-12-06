@@ -4,7 +4,7 @@
 	<artifactId>kafka-json-apps</artifactId>
 	<version>1.0</version>
 	<packaging>jar</packaging>
-	<name>Self-managed Kafka OAuth producer/consumer sample apps</name>
+	<name>Amazon MSK IAM authentication producer/consumer sample apps</name>
 
 	<properties>
 		<maven.compiler.source>17</maven.compiler.source>

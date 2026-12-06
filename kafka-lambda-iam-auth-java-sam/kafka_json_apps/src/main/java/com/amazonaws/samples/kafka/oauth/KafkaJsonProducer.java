@@ -13,9 +13,11 @@ import java.io.FileInputStream;
 import java.util.Properties;
 
 /**
- * Publishes a given number of JSON "person" messages to a Kafka topic, using
- * SASL/OAUTHBEARER authentication (the OAuth access token is supplied in the
- * properties file loaded at startup).
+ * Publishes a given number of JSON "person" messages to a Kafka topic,
+ * authenticating to Amazon MSK with IAM (SASL/AWS_MSK_IAM, signed by the
+ * aws-msk-iam-auth library as the IAM role named in the properties file that
+ * refresh_token.sh writes). TLS uses the JVM's default trust store with hostname
+ * verification on: Amazon MSK brokers present publicly trusted certificates.
  *
  * Usage: KafkaJsonProducer <properties-file> <topic> <count>
  */

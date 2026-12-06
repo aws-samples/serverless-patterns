@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  Creates an Amazon MSK (provisioned) cluster with IAM authentication, plus a
-  client EC2 instance pre-loaded with Java, Maven, Docker, the AWS CLI, the AWS
-  SAM CLI, the Kafka CLI tools and the aws-msk-iam-auth library. The accompanying
-  Lambda pattern consumes from this cluster declared as a SELF-MANAGED Kafka
+  Creates an Amazon MSK (provisioned) cluster with IAM authentication, plus an
+  Amazon EC2 client instance pre-loaded with Java, Maven, Docker, the AWS CLI, the
+  AWS SAM CLI, the Kafka CLI tools and the aws-msk-iam-auth library. The accompanying
+  AWS Lambda pattern consumes from this cluster declared as a SELF-MANAGED Kafka
   event source using the IAM_AUTH auth type (per the "Kafka OAuth & IAM Testing
   Manual", Route B). Three IAM roles (admin/producer/consumer) give the
   interactive clients distinct MSK-IAM principals for authorization.
@@ -253,6 +253,14 @@ Resources:
               - !Sub 'arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:cluster/${SamplePrefix.Value}-cluster/*'
               - !Sub 'arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:topic/${SamplePrefix.Value}-cluster/*'
               - !Sub 'arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:group/${SamplePrefix.Value}-cluster/*'
+          # The event source mapping's on-failure destination: Lambda writes records
+          # that still fail after the retry limit to a <topic>-dlq topic.
+          - Sid: WriteDeadLetterTopics
+            Effect: Allow
+            Action:
+              - kafka-cluster:DescribeTopic
+              - kafka-cluster:WriteData
+            Resource: !Sub 'arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:topic/${SamplePrefix.Value}-cluster/*/*-dlq'
 
   # ---- IAM roles the interactive clients assume for distinct MSK-IAM principals ----
   KafkaAdminRole:
@@ -325,13 +333,11 @@ Resources:
       Policies:
         # What runs on these instances needs: the boot scripts, `sam deploy` (AWS
         # CloudFormation creates the SAM stack's resources with these credentials),
-        # and the AWS CLI deploy and teardown scripts. None of it depends on what
-        # you name this stack or the SAM stack:
-        #   - SAM stacks: any name. They're created with the tag
-        #     kafka-sample=<SamplePrefix>, which the client instance puts in
-        #     samconfig.toml, and only stacks with the tag can be updated or deleted
-        #     directly. Change sets can run on any stack in this account and Region,
-        #     so deploy this sample in an account without other workloads.
+        # and the AWS CLI deploy and teardown scripts:
+        #   - SAM stacks: named <this stack's name>-<anything>, for example the
+        #     README's $STACK_NAME-sam. Every CloudFormation permission below,
+        #     including running change sets, is limited to stacks with that name, so
+        #     the instance can't create, change or delete any other stack.
         #   - Functions, tables, log groups and secrets: names that start with
         #     SamplePrefix, which the SAM template and the CLI script use.
         #   - Lambda execution roles: under the IAM path /<SamplePrefix>-lambda/,
@@ -356,41 +362,16 @@ Resources:
                   - kafka:DescribeCluster
                   - kafka:DescribeClusterV2
                 Resource: !Sub 'arn:${AWS::Partition}:kafka:${AWS::Region}:${AWS::AccountId}:cluster/${SamplePrefix.Value}-cluster/*'
-              # sam deploy: the SAM stack can have any name. A stack has to be created
-              # with the kafka-sample tag, and only a stack that has it can be updated
-              # or deleted directly.
-              - Sid: CreateSampleStacks
-                Effect: Allow
-                Action:
-                  - cloudformation:CreateChangeSet
-                  - cloudformation:CreateStack
-                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*/*'
-                Condition:
-                  StringEquals:
-                    aws:RequestTag/kafka-sample: !GetAtt SamplePrefix.Value
-              # sam deploy creates and updates a stack through a change set, and
-              # CloudFormation tags a new stack only when its change set runs. So the
-              # change set steps can't be limited by tag, and are allowed on any stack.
-              - Sid: RunChangeSets
-                Effect: Allow
-                Action:
-                  - cloudformation:DescribeChangeSet
-                  - cloudformation:ExecuteChangeSet
-                  - cloudformation:DeleteChangeSet
-                  - cloudformation:ListChangeSets
-                  - cloudformation:DescribeStackEvents
-                  - cloudformation:DescribeStackResource
-                  - cloudformation:DescribeStackResources
-                  - cloudformation:ListStackResources
-                  - cloudformation:GetTemplate
-                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*/*'
+              # sam deploy and sam delete: create, change (through change sets) and
+              # delete the SAM stack. Scoped by stack name rather than by tag:
+              # aws:RequestTag only checks the tags on the call itself, which any
+              # caller can add, and CloudFormation tags a new stack only when its
+              # change set runs. The README deploys the SAM stack as $STACK_NAME-sam,
+              # and this pattern doesn't match this stack's own name.
               - Sid: ManageSampleStacks
                 Effect: Allow
                 Action: cloudformation:*
-                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/*/*'
-                Condition:
-                  StringEquals:
-                    aws:ResourceTag/kafka-sample: !GetAtt SamplePrefix.Value
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-*/*'
               # SAM's own artifact bucket stack (sam deploy --resolve-s3).
               - Sid: SamArtifactStack
                 Effect: Allow
@@ -707,6 +688,10 @@ Resources:
               if [ "$BOOTSTRAP_OK" != true ]; then
                 echo "ERROR: topic bootstrap failed after 8 attempts; see /home/ec2-user/topic_creator_output.txt"; exit 1
               fi
+              # The event source mapping's on-failure destination. Lambda writes records
+              # that still fail after the retry limit here; the execution role's
+              # kafka-cluster:WriteData on this topic authorizes it.
+              sudo -u ec2-user bash /home/ec2-user/scripts/admin_create_topic.sh "$KAFKA_TOPIC-dlq" 3 >> /home/ec2-user/topic_creator_output.txt 2>&1
               chown -R ec2-user:ec2-user /home/ec2-user
 
             - java_version: !Ref JavaVersion
