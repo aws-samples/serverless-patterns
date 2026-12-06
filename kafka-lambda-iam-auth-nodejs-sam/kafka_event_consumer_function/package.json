@@ -1,0 +1,10 @@
+{
+  "name": "kafka-event-consumer",
+  "version": "1.0.0",
+  "description": "AWS Lambda consumer for a self-managed Apache Kafka event source on Amazon MSK; writes messages to Amazon DynamoDB",
+  "type": "module",
+  "main": "app.mjs",
+  "scripts": {
+    "test": "node --test"
+  }
+}
