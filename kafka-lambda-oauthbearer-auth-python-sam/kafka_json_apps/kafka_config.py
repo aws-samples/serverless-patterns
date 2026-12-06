@@ -1,10 +1,16 @@
 """Shared helper that turns the Kafka client.properties file written by
-refresh_token.sh into kwargs for a kafka-python producer/consumer.
+refresh_token.sh into kwargs for a kafka-python producer or consumer that
+authenticates to the self-managed Apache Kafka brokers with SASL/OAUTHBEARER.
 
-Both the SASL/OAUTHBEARER patterns (static Cognito / AWS web-identity token
-embedded in the properties file) and the MSK IAM pattern (token minted on demand
-by the AWS MSK IAM SASL signer) are supported, so the producer/consumer code is
-identical across all three patterns.
+refresh_token.sh fetches an Amazon Cognito access token for the admin, producer
+or consumer user and embeds it in the properties file as oauth.access.token, so
+the token provider here just returns that token. Each user keeps its own Kafka
+principal, and its own Kafka ACLs.
+
+TLS trusts the brokers' self-signed certificate (kafka.crt on the client
+instance) with hostname verification on. The certificate lists the broker IPs
+(10.0.1.10, 10.0.2.10, 10.0.3.10) as subject alternative names, and those are
+the addresses in bootstrap.servers and the ones the brokers advertise.
 
 Requires kafka-python < 3 (the 2.x line), whose SASL/OAUTHBEARER support takes a
 ``sasl_oauth_token_provider`` implementing ``AbstractTokenProvider``. The 3.x
@@ -27,32 +33,13 @@ except Exception:
 
 
 class _StaticTokenProvider(_TokenProviderBase):
-    """Returns a pre-minted OAUTHBEARER access token (Cognito / AWS web-identity)."""
+    """Returns the Amazon Cognito access token that refresh_token.sh fetched."""
 
     def __init__(self, token):
         self._token = token
 
     def token(self):
         return self._token
-
-    def extensions(self):
-        return {}
-
-
-class _MskTokenProvider(_TokenProviderBase):
-    """Mints an MSK IAM OAUTHBEARER token via the AWS signer, optionally as a role."""
-
-    def __init__(self, region, role_arn=None):
-        self.region = region
-        self.role_arn = role_arn
-
-    def token(self):
-        from aws_msk_iam_sasl_signer import MSKAuthTokenProvider
-        if self.role_arn:
-            token, _ = MSKAuthTokenProvider.generate_auth_token_from_role_arn(self.region, self.role_arn)
-        else:
-            token, _ = MSKAuthTokenProvider.generate_auth_token(self.region)
-        return token
 
     def extensions(self):
         return {}
@@ -74,30 +61,14 @@ def load_properties(path):
 def client_kwargs(properties_file):
     """Build the common kafka-python connection kwargs from the properties file."""
     props = load_properties(properties_file)
-    kwargs = {
+    token_match = re.search(r'oauth\.access\.token="([^"]+)"', props.get("sasl.jaas.config", ""))
+    if not token_match:
+        raise ValueError(f"{properties_file} has no oauth.access.token; run refresh_token.sh first")
+    return {
         "bootstrap_servers": props["bootstrap.servers"].split(","),
         "security_protocol": "SASL_SSL",
         "sasl_mechanism": "OAUTHBEARER",
+        "sasl_oauth_token_provider": _StaticTokenProvider(token_match.group(1)),
+        # The brokers' self-signed certificate; hostname verification stays on.
+        "ssl_cafile": os.environ.get("KAFKA_CA_CERT", "/home/ec2-user/kafka.crt"),
     }
-    # TLS trust anchor: self-managed brokers present a self-signed cert whose CA
-    # PEM sits on the client instance; MSK presents a publicly-trusted Amazon
-    # cert, so we fall back to the default system trust store. The self-signed
-    # cert carries the broker IPs as SANs, but disable hostname checking to stay
-    # robust if a broker is reached by an address not listed in the SANs.
-    ca_cert = os.environ.get("KAFKA_CA_CERT", "/home/ec2-user/kafka.crt")
-    if os.path.isfile(ca_cert):
-        kwargs["ssl_cafile"] = ca_cert
-        kwargs["ssl_check_hostname"] = False
-
-    region = os.environ.get("AWS_REGION", "us-west-2")
-    jaas = props.get("sasl.jaas.config", "")
-    token_match = re.search(r'oauth\.access\.token="([^"]+)"', jaas)
-    if token_match:
-        kwargs["sasl_oauth_token_provider"] = _StaticTokenProvider(token_match.group(1))
-    else:
-        # MSK IAM: mint an OAUTHBEARER token via the AWS signer, honoring an
-        # awsRoleArn from the JAAS config if present.
-        role_match = re.search(r'awsRoleArn="([^"]+)"', jaas)
-        kwargs["sasl_oauth_token_provider"] = _MskTokenProvider(
-            region, role_match.group(1) if role_match else None)
-    return kwargs

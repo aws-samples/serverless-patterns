@@ -1,6 +1,6 @@
 """Publishes a given number of JSON "person" messages to a Kafka topic, using
-SASL/OAUTHBEARER authentication (the token comes from the properties file written
-by refresh_token.sh).
+SASL/OAUTHBEARER authentication (the Amazon Cognito access token comes from the
+properties file written by refresh_token.sh).
 
 Usage: producer.py <properties-file> <topic> <count>
 """

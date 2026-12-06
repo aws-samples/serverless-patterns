@@ -17,7 +17,9 @@ The function consumes records from a self-managed Apache Kafka cluster using SAS
 
 Each record the producer sends is delivered to the AWS Lambda function in batches. The function logs every record to Amazon CloudWatch Logs and stores its fields, together with the Kafka topic, partition, and offset, in Amazon DynamoDB.
 
-Processing is at least once. If any record in a batch fails, for example because a DynamoDB write fails, the event source mapping retries the whole batch rather than skipping it. The table's key is the topic partition plus the offset, so a retried record overwrites its earlier item instead of creating a duplicate.
+Processing is at least once. If a record fails, for example because a DynamoDB write fails, the function reports it in a `batchItemFailures` response, and the event source mapping retries only the records that failed. The table's key is the topic partition plus the offset, so a retried record overwrites its earlier item instead of creating a duplicate. Payload fields never overwrite the Kafka metadata attributes (`topicPartition`, `offset`, `topic`, `partition`, and so on): a JSON field whose name is already in the item is skipped.
+
+A record that keeps failing doesn't block its partition. The event source mapping retries it at most 3 times (`MaximumRetryAttempts`; Kafka event sources retry forever by default), then writes it to the on-failure destination, the `<topic>-dlq` topic on the same cluster, with the failure details, and moves on. Lambda writes to that topic with the same `OAUTHBEARER_AUTH` secret it reads with, so the poller's Kafka principal (the client credentials app client ID) needs write access to it. In this sample that principal is a Kafka super user on the brokers; on your own cluster, grant it a `Write` ACL on the `-dlq` topic. See [Inspect records that failed](#inspect-records-that-failed).
 
 ## Requirements
 
@@ -40,7 +42,7 @@ Processing is at least once. If any record in a batch fails, for example because
 | `scripts/teardown_lambda_cli.sh` | Deletes the resources that the AWS CLI deploy script created. |
 | `scripts/producer_send.sh` | Sends sample JSON records to a topic. |
 | `scripts/consumer_receive.sh` | Reads records from a topic. |
-| `scripts/admin_create_topic.sh` | Creates the topic and its access rules. The client instance runs it at boot. |
+| `scripts/admin_create_topic.sh` | Creates a topic and its access rules. The client instance runs it at boot for the topic and its `-dlq` on-failure destination topic. |
 | `scripts/local_dynamodb.sh` | Starts DynamoDB Local for `sam local invoke`. The client instance runs it at boot. |
 | `scripts/bad_invalid_credentials.sh`, `scripts/bad_unauthorized_operations.sh` | Negative tests that show the cluster rejecting invalid credentials and unauthorized operations. |
 | `MANUAL_EVENT_SOURCE_SETUP.md` | Step-by-step guide to creating the event source mapping by hand in the AWS Management Console or AWS CLI. |
@@ -70,7 +72,7 @@ When the stack reaches `CREATE_COMPLETE`, open the [Amazon EC2 console](https://
 
 From your machine you can also open a shell with `aws ec2-instance-connect ssh --instance-id <instance-id> --connection-type eice`.
 
-The client instance has already created the Kafka topic and written `template.yaml` with this stack's values. Your shell loads the environment from `~/kafka_oauth.env`, including `STACK_NAME`, `PATTERN_PREFIX`, `KAFKA_TOPIC`, and `AWS_REGION`. `PATTERN_PREFIX` (`kafka-` and 8 characters from the stack ID) starts the names of the functions, tables, and log groups you create from the client instance; its IAM role is scoped to that prefix rather than to any stack name.
+The client instance has already created the Kafka topic, its `-dlq` on-failure destination topic, and written `template.yaml` with this stack's values. Your shell loads the environment from `~/kafka_oauth.env`, including `STACK_NAME`, `PATTERN_PREFIX`, `KAFKA_TOPIC`, and `AWS_REGION`. `PATTERN_PREFIX` (`kafka-` and 8 characters from the stack ID) starts the names of the functions, tables, and log groups you create from the client instance; its IAM role is scoped to that prefix rather than to any stack name.
 
 ## Deploy the AWS Lambda function
 
@@ -84,7 +86,9 @@ sam build
 sam deploy --guided --stack-name "$STACK_NAME-sam"
 ```
 
-Accept the default for every prompt. The parameter defaults already contain this environment's broker endpoints, subnets, security group, and secrets. You can give the SAM stack any name. Keep the `kafka-sample` tag that `samconfig.toml` sets: the client instance's IAM role only creates stacks with that tag, and only updates or deletes stacks that have it. AWS CloudFormation tags a new stack only when its change set runs, so the role can run change sets on any stack in the account and Region. Deploy this sample in a test account without other workloads.
+Accept the default for every prompt. The parameter defaults already contain this environment's broker endpoints, subnets, security group, and secrets. Keep the stack name `$STACK_NAME-sam`, or any other name that starts with `$STACK_NAME-`: the client instance's IAM role can only create, change, and delete AWS CloudFormation stacks whose names start with this stack's name followed by `-`.
+
+Run `sam build` and `sam deploy` on the client instance. A fresh clone has no `template.yaml`, because the client instance writes it at boot, and `template_original.yaml` still holds placeholders, such as the runtime and the broker endpoints, that `sam build` can't use.
 
 To test the function locally before you deploy, run `sam local invoke --event ./events/event.json` after `sam build`. The client instance runs DynamoDB Local at boot, and the function writes to it whenever it runs under `sam local`, so a local test never touches the deployed table.
 
@@ -129,6 +133,17 @@ aws dynamodb scan --table-name "$PATTERN_PREFIX-cli-messages" --select COUNT    
 ```
 
 To browse the items, open the table in the [Amazon DynamoDB console](https://console.aws.amazon.com/dynamodbv2/) and choose **Explore table items**.
+
+## Inspect records that failed
+
+Records that still fail after the retries go to `$KAFKA_TOPIC-dlq`. Each message there holds the failure details (`requestContext`, `responseContext`, `KafkaBatchInfo`) and the original record under `payload`. Read them with the consumer client, which has a `Read` ACL on that topic:
+
+```bash
+cd ~/serverless-patterns/kafka-lambda-oauthbearer-auth-python-sam/scripts
+sh ./consumer_receive.sh "$KAFKA_TOPIC-dlq"
+```
+
+The topic stays empty while every record is processed successfully.
 
 ## Run the negative tests
 

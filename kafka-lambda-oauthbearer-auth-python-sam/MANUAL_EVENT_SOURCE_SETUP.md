@@ -57,16 +57,19 @@ or private-CA certificates — which is what this pattern's brokers use — requ
 
 ## What goes into the mapping
 
-Six settings, then a list of "source access configurations" that carry the networking and auth bits.
+Nine settings, then a list of "source access configurations" that carry the networking and auth bits.
 
 | Setting | Value | Why |
 |---|---|---|
-| Event source type | Self-managed Apache Kafka | Not the MSK type, even if the brokers happen to be on EC2 |
+| Event source type | Self-managed Apache Kafka | Not the Amazon MSK type, even if the brokers happen to be on Amazon EC2 |
 | Bootstrap servers | `10.0.1.10:9092,10.0.2.10:9092,10.0.3.10:9092` | The SASL_SSL/OAUTHBEARER port, not a plaintext port |
 | Topic name | `KafkaOAuthBearerLambdaTopic` | Exactly one topic per mapping |
 | Consumer group ID | `lambda-oauth-consumer` | Lambda joins Kafka as this consumer group |
 | Batch size | `10` | How many messages your function gets per invocation |
 | Starting position | `TRIM_HORIZON` | Start from the oldest message the broker still has. Use `LATEST` to only get new messages |
+| Report batch item failures | On (`ReportBatchItemFailures`) | The function returns only the records that failed, so only those are retried |
+| Retry attempts | `3` | The default is unlimited, which stalls the partition on a record that always fails |
+| On-failure destination | Kafka topic `KafkaOAuthBearerLambdaTopic-dlq` (`kafka://KafkaOAuthBearerLambdaTopic-dlq` in the CLI) | Where records go once the retries are used up. Must be on the same cluster, and needs provisioned mode |
 
 The source access configurations are a list of type/value pairs. You need seven:
 
@@ -96,9 +99,14 @@ code — needs these:
 - Whatever your own code needs. Here that's `dynamodb:PutItem` and `dynamodb:BatchWriteItem` on the
   target table.
 
-Also grant the OAuth principal READ on the topic in Kafka itself. IAM controls what the role can do
-in AWS; **Kafka ACLs** control what the authenticated principal can do on the cluster. They are two
-separate systems and you need both.
+Also grant the OAuth principal READ on the topic in Kafka itself, and WRITE on the `-dlq` topic.
+Lambda writes failed records to the on-failure destination with the same `OAUTHBEARER_AUTH` secret
+it reads with, so it's the same principal (for a client credentials token, the app client ID).
+IAM controls what the role can do in AWS; **Kafka ACLs** control what the authenticated principal
+can do on the cluster. They are two separate systems and you need both. In this pattern the poller
+app client is in the brokers' `super.users`, so it needs no ACLs; on your own cluster, grant them
+explicitly, and create the `-dlq` topic before you create the mapping (the client instance creates
+it at boot here).
 
 ## Provisioned pollers
 
@@ -124,5 +132,6 @@ aws lambda list-event-source-mappings --function-name kafka-oauth-selfmanaged-co
 `Creating` for a minute or two is normal. If it lands in `Disabled` or `LastProcessingResult` shows
 an error, the usual causes are: the security group can't reach the broker port, the broker rejects
 the token (scope or issuer mismatch), the CA certificate doesn't match what the brokers present, or
-the role can't read a secret. The function's CloudWatch log group is empty in all of those cases —
+the role can't read a secret. If failed records never reach the `-dlq` topic, the topic doesn't
+exist or the poller's principal can't write to it. The function's CloudWatch log group is empty in all of those cases —
 the failure happens before your code runs, so check the mapping's state first, not the logs.
