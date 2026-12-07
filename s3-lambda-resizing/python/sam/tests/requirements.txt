@@ -1,0 +1,4 @@
+# Dependencies for the unit tests. boto3 comes from the Lambda runtime at run
+# time, so it is only needed locally.
+Pillow>=13.0,<14
+boto3>=1.34

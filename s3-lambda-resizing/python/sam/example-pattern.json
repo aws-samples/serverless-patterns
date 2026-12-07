@@ -7,7 +7,8 @@
   "introBox": {
     "headline": "How it works",
     "text": [
-      "A Lambda function consumes events from an Amazon S3 bucket. The Lambda code checks the uploaded file is an image, creates a thumbnail version of the image, then uploads the thumbnail to the destination bucket.",
+      "An AWS Lambda function consumes events from an Amazon S3 bucket. The Lambda code reads the image metadata with Pillow, then writes a thumbnail to the destination bucket with that metadata stored on the new object.",
+      "The thumbnail key is built from the source key, the width and the source ETag. Amazon S3 delivers event notifications at least once, so the function checks for that key first and skips an upload it has already resized.",
       "This pattern deploys a Lambda function and two S3 buckets."
     ]
   },
@@ -21,6 +22,10 @@
       {
         "text": "Process S3 events with Lambda",
         "link": "https://docs.aws.amazon.com/lambda/latest/dg/with-s3.html"
+      },
+      {
+        "text": "Pillow: image file formats and handling",
+        "link": "https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html"
       }
     ]
   },

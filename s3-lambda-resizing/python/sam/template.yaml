@@ -26,13 +26,22 @@ Resources:
   ## Lambda function
   ResizerFunction:
     Type: AWS::Serverless::Function 
+    # Built via src/Makefile so Pillow's Linux wheel is installed without
+    # needing Docker, whatever platform the build runs on.
+    Metadata:
+      BuildMethod: makefile
     Properties:
       CodeUri: src/
       Handler: app.lambda_handler
       Runtime: python3.14
+      # Pillow loads a compiled wheel chosen at install time, so the deployment
+      # package has to match this architecture. src/Makefile installs the Linux
+      # x86_64 wheel. Change both together to move this function to arm64.
+      Architectures:
+        - x86_64
       MemorySize: 2048
-      Layers:
-        - !Sub 'arn:aws:lambda:${AWS::Region}:175033217214:layer:graphicsmagick:2'
+      # Decoding and resizing an image takes longer than the 3 second default.
+      Timeout: 30
       Policies:
         - S3ReadPolicy:
             BucketName: !Ref SourceBucketName
@@ -41,6 +50,7 @@ Resources:
       Environment:
         Variables:
           DESTINATION_BUCKETNAME: !Ref DestinationBucketName              
+          THUMBNAIL_WIDTH: 480
       Events:
         FileUpload:
           Type: S3
