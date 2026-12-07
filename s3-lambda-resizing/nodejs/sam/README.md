@@ -1,6 +1,6 @@
 # AWS Amazon S3 to AWS Lambda - Create a Lambda function that resizes images uploaded to S3
 
-The SAM template deploys a Lambda function, an S3 bucket and the IAM resources required to run the application. A Lambda function consumes <code>ObjectCreated</code> events from an Amazon S3 bucket. The Lambda code checks the uploaded file is an image and creates a thumbnail version of the image in the same bucket.
+The AWS SAM template deploys an AWS Lambda function, two Amazon S3 buckets and the IAM resources required to run the application. The Lambda function consumes <code>ObjectCreated</code> events from the source bucket, reads the image metadata with sharp, and writes a thumbnail to the destination bucket with that metadata stored on the new object.
 
 Learn more about this pattern at Serverless Land Patterns: [https://serverlessland.com/patterns/s3-lambda-resizing-node](https://serverlessland.com/patterns/s3-lambda-resizing-node)
 
@@ -12,6 +12,7 @@ Important: this application uses various AWS services and there are costs associ
 * [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html) installed and configured
 * [Git Installed](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)
 * [AWS Serverless Application Model](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-install.html) (AWS SAM) installed
+* [Node.js 20.9.0 or later](https://nodejs.org/en/download/) installed, which is the version sharp requires
 
 ## Deployment Instructions
 
@@ -39,24 +40,83 @@ Important: this application uses various AWS services and there are costs associ
 
 ## How it works
 
-* Use the AWS CLI upload an image to S3
-* If the object is a .jpg or a .png, the code creates a thumbnail and saves it to the target bucket. 
-* The code assumes that the destination bucket exists and its name is a concatenation of the source bucket name followed by the string -resized
+* Upload an image to the source bucket. The template filters on the `.jpg` suffix, so only those uploads invoke the function.
+* The function reads the image metadata with [sharp](https://sharp.pixelplumbing.com/), writes a JPEG thumbnail to the destination bucket, and stores the metadata it extracted on the new object. Set the `THUMBNAIL_WIDTH` environment variable to change the width, which defaults to 480. A narrower image is never enlarged.
+* The thumbnail key combines the source key, the width, and the first eight hex digits of the source ETag, so `example.jpg` becomes `example-480w-51e122fc.jpg`. Any prefix on the source key is kept.
+* Amazon S3 delivers event notifications at least once, so the same upload can invoke the function more than once. Because the key is derived rather than random, the function can check whether that thumbnail already exists and skip the work. Replacing the object changes its ETag, which resolves to a new key, so an edited image is still processed.
+* Thumbnails go to a second bucket. Writing them back to the source bucket would invoke the function again.
+
+### About the sharp dependency
+
+sharp loads a prebuilt binary chosen when it is installed, so the deployment package has to hold the Linux binary for the function's architecture rather than the one for the machine you build on. `src/Makefile` takes care of this: `sam build` runs it, and it installs sharp with npm's `--os`, `--cpu` and `--libc` flags, so no Docker is needed. It needs `make` and npm 10 or later, and runs on macOS and Linux, or on Windows under WSL or Git Bash. The build fails with a clear message if the Linux binary does not end up in the package.
+
+The architecture is set in two places that have to agree, `Architectures` in `template.yaml` and `--cpu` in `src/Makefile`. Change both to move the function to Graviton. For more detail, see [sharp's installation notes for AWS Lambda](https://sharp.pixelplumbing.com/install/#aws-lambda).
+
+### Unit tests
+
+The tests cover the key derivation, the resize and the extracted metadata, and do not call AWS.
+
+```bash
+cd src
+npm install
+npm test
+```
 
 ==============================================
 
 ## Testing
 
-Run the following S3 CLI  command to upload an image to the S3 bucket. Note, you must edit the {SourceBucketName} placeholder with the name of the S3 Bucket. This is provided in the stack outputs.
+Run the following S3 CLI command to upload an image to the S3 bucket. Note, you must edit the {SourceBucketName} placeholder with the name of the S3 Bucket. This is provided in the stack outputs.
 
 ```bash
-aws s3 cp './events/example.jpg'  s3://{SourceBucketName}
+aws s3 cp './events/example.jpg' s3://{SourceBucketName}
 ```
 
-Run the following command to check that a new version of the image has been created in the destination bucket.
+Run the following command to check that a thumbnail has been created in the destination bucket. The ETag in the name depends on the file you upload.
 
 ```bash
 aws s3 ls s3://{DestinationBucketName}
+```
+
+```
+2026-12-07 12:26:50      24833 example-480w-51e122fc.jpg
+```
+
+Read back the metadata that the function extracted from the original image. The key is percent encoded, because Amazon S3 only accepts US-ASCII in object metadata.
+
+```bash
+aws s3api head-object \
+  --bucket {DestinationBucketName} \
+  --key example-480w-51e122fc.jpg \
+  --query Metadata
+```
+
+```json
+{
+    "source-key": "example.jpg",
+    "source-format": "jpeg",
+    "source-width": "400",
+    "source-height": "400",
+    "source-orientation": "1",
+    "source-space": "srgb",
+    "source-has-alpha": "false",
+    "source-has-icc-profile": "true",
+    "thumbnail-width": "400",
+    "thumbnail-height": "400"
+}
+```
+
+`example.jpg` is 400 pixels wide, which is narrower than the default `THUMBNAIL_WIDTH` of 480, so it is copied at its original size rather than enlarged. Upload a photo wider than 480 pixels to see the resize itself: a 5472x3521 image comes back as 480x309, and `source-width` and `thumbnail-width` then differ.
+
+To see the duplicate guard, upload the same file again and read the function logs. No second object is written.
+
+```bash
+aws s3 cp './events/example.jpg' s3://{SourceBucketName}
+sam logs --stack-name STACK_NAME --name ResizerFunction
+```
+
+```
+INFO	Skipping example.jpg: s3://{DestinationBucketName}/example-480w-51e122fc.jpg already exists
 ```
 
 ## Cleanup
