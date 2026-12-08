@@ -7,8 +7,8 @@
     "introBox": {
         "headline": "How it works",
         "text": [
-            "The solution will connect an Amazon MQ for ActiveMQ message broker, SQS queue, and Redshift Cluster through EventBridge Pipes.",
-            "EventBridge pipes consume messages from the source ActiveMQ.DLQ queue then transform the message to create an insert statement to insert data into the Amazon Redshift cluster."
+            "The solution creates an Amazon MQ for ActiveMQ message broker, an Amazon Redshift cluster, an AWS Step Functions Express workflow, and an Amazon EventBridge pipe that connects them.",
+            "The pipe consumes messages from the ActiveMQ.DLQ queue. Its enrichment step calls the Express workflow, which Base64 encodes each message and returns a fixed INSERT statement. The pipe runs it with the Redshift Data API as a database user that can only insert, so message contents are always stored as data."
         ]
     },
     "gitHub": {

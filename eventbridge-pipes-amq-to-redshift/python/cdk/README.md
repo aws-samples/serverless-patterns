@@ -20,12 +20,16 @@ Important: this application uses various AWS services and there are costs associ
 The entire solution is built using the AWS Cloud Development Kit (CDK) in Python. The instructions below shows how solution works, deployment instructions, testing steps and cleanup.
 
 ### How it works
-The solution will create an Amazon MQ for ActiveMQ message broker, SQS queue, Redshift Cluster, and an EventBridge Pipes to connect it all.
-- EventBridge pipes internally create consumers for ActiveMQ.DLQ queue and polls for new messages from ActiveMQ.DLQ queue
-- EventBridge pipes transform the ActiveMQ.DLQ message to create insert queries from data within the message and then send the transformed messages to a target SQS queue. 
-- EventBridge pipes then run Redshift data API queries to the insert data to Amazon Redshift cluster `pipestarget` in `private` database in `messages` table and add the ActiveMQ messages.
+The solution creates an Amazon MQ for ActiveMQ message broker, an Amazon Redshift cluster, an AWS Step Functions Express workflow, and an EventBridge pipe that connects them.
+- The pipe creates consumers for the `ActiveMQ.DLQ` queue and polls it for new messages.
+- The pipe's enrichment step calls the Express workflow. The workflow wraps each message's `data` as `{"body": "..."}`, encodes it as Base64 and returns a fixed `INSERT` statement that decodes it in Redshift: `insert into messages(message) values(JSON_PARSE(FROM_VARBYTE(TO_VARBYTE('<base64>', 'base64'), 'utf8')));`
+- The pipe runs those statements with the Redshift Data API, which adds the messages to the `messages` table in the `private` database of the `pipestarget` cluster.
 
-For more informations: [Amazon EventBridge Pipes with Amazon MQ ](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-mq.html) and  [Amazon Redshift Data API ](https://docs.aws.amazon.com/redshift/latest/mgmt/data-api-calling-event-bridge.html)
+Message contents are untrusted input. Base64 text contains no quote or backslash characters, so a message is always stored as data and can't change the SQL statement. The pipe also connects as the database user `pipe_writer`, which can only insert into `messages`. The stack creates a second user, `messages_reader`, which can only read `messages`, and removes the default permission for database users to create objects in the `public` schema.
+
+The Step Functions intrinsic functions that encode the message accept up to 10,000 characters. Amazon MQ delivers message data Base64 encoded, which adds a third to its size, so keep messages under about 7 KB.
+
+For more information: [Amazon EventBridge Pipes with Amazon MQ](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-mq.html), [Amazon EventBridge Pipes enrichment](https://docs.aws.amazon.com/eventbridge/latest/userguide/pipes-enrichment.html), [Step Functions intrinsic functions](https://docs.aws.amazon.com/step-functions/latest/dg/intrinsic-functions.html) and [Amazon Redshift Data API](https://docs.aws.amazon.com/redshift/latest/mgmt/data-api-calling-event-bridge.html)
 
 ### Architecture Diagram
 ![Alt text](/images/MQ_Redshift_Pipe.jpg)
@@ -104,9 +108,9 @@ For information, check [ActiveMQ Message Redelivery and DLQ Handling.](https://a
 
     ![Alt text](/images/Dequeue.png)
 
-5. To fetch data from Redshift cluster, run the below Redshift data API queries
+5. To fetch data from the Redshift cluster, run the following Redshift Data API queries as the read-only `messages_reader` user
     ```
-    Id=`aws redshift-data execute-statement --sql "select message.body from messages" --database private --cluster-identifier pipestarget --db-user awsuser --query Id --output text` 
+    Id=`aws redshift-data execute-statement --sql "select message.body from messages" --database private --cluster-identifier pipestarget --db-user messages_reader --query Id --output text` 
     sleep 5
     aws redshift-data get-statement-result --id $Id
     ```

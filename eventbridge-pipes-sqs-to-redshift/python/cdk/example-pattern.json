@@ -7,8 +7,8 @@
   "introBox": {
     "headline": "How it works",
     "text": [
-      "The solution will create two Amazon SQS queues, Amazon Redshift Cluster, and an EventBridge Pipes to connect it all. EventBridge pipes consumer for messages source SQS queue",
-      "then transform the SQS message to create insert queries from data within message and insert data to Amazon Redshift cluster and add the SQS messages"
+      "The solution creates an Amazon SQS queue, an Amazon Redshift cluster, an AWS Step Functions Express workflow, and an Amazon EventBridge pipe that connects them.",
+      "The pipe's enrichment step calls the Express workflow, which Base64 encodes each message and returns a fixed INSERT statement. The pipe runs it with the Redshift Data API as a database user that can only insert, so message contents are always stored as data."
     ]
   },
   "gitHub": {
