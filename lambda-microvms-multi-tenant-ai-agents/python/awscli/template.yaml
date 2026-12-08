@@ -205,6 +205,71 @@ Resources:
       SubnetId: !Ref Subnet
       SecurityGroups: [!Ref VpcSg]
 
+  # ---------- Tenant init: creates /tenants/<id> on EFS when add-tenant.sh registers a tenant ----------
+  # The MicroVM mounts only its tenant's directory (never the EFS root), so the directory
+  # must exist before the first cold start. This function sees /tenants only, through an
+  # access point.
+  TenantsAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref Efs
+      PosixUser: { Uid: '1000', Gid: '1000' }
+      RootDirectory:
+        Path: /tenants
+        CreationInfo: { OwnerUid: '1000', OwnerGid: '1000', Permissions: '0755' }
+      AccessPointTags: [{ Key: Name, Value: !Sub '${ProjectName}-tenants' }]
+
+  TenantInitRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-TenantInitRole'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole'
+      Policies:
+        - PolicyName: efs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [elasticfilesystem:ClientMount, elasticfilesystem:ClientWrite]
+                Resource: !GetAtt Efs.Arn
+                Condition:
+                  StringEquals:
+                    elasticfilesystem:AccessPointArn: !GetAtt TenantsAccessPoint.Arn
+
+  TenantInitFn:
+    Type: AWS::Lambda::Function
+    DependsOn: EfsMountTarget
+    Properties:
+      FunctionName: !Sub '${ProjectName}-tenant-init'
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt TenantInitRole.Arn
+      Timeout: 30
+      VpcConfig:
+        SubnetIds: [!Ref Subnet]
+        SecurityGroupIds: [!Ref VpcSg]
+      FileSystemConfigs:
+        - Arn: !GetAtt TenantsAccessPoint.Arn
+          LocalMountPath: /mnt/tenants
+      Code:
+        ZipFile: |
+          import os, re
+
+          def handler(event, _ctx):
+              tid = str(event.get("tenantId", ""))
+              if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tid):
+                  raise ValueError("tenantId must be 1-64 characters: letters, digits, _ or -")
+              os.makedirs(f"/mnt/tenants/{tid}", mode=0o700, exist_ok=True)
+              return {"tenantId": tid, "path": f"/tenants/{tid}"}
+
   # ---------- IAM: MicroVM build role (image creation: read artifact, write build logs) ----------
   MicroVMBuildRole:
     Type: AWS::IAM::Role

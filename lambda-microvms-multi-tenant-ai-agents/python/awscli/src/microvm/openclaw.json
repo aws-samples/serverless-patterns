@@ -65,6 +65,9 @@
     }
   },
   "tools": {
+    "deny": ["group:runtime", "gateway"],
+    "exec": { "security": "deny" },
+    "fs": { "workspaceOnly": true },
     "web": {
       "search": { "enabled": true, "provider": "duckduckgo" },
       "fetch": { "enabled": true }
