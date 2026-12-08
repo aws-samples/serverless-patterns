@@ -1,0 +1,333 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Transactional outbox on Amazon Aurora PostgreSQL. A writer function stores an order and an
+  outbox row in one transaction, a scheduled relay function publishes unsent outbox rows to an
+  Amazon EventBridge custom bus, and three independent Lambda consumers react to the event.
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Architectures:
+      - arm64
+    MemorySize: 256
+    # The relay and the writer talk to the Data API, which has to resume a paused cluster.
+    Timeout: 30
+    LoggingConfig:
+      LogFormat: JSON
+    Environment:
+      Variables:
+        # The Data API needs no VPC: it is an IAM-authenticated AWS API endpoint.
+        CLUSTER_ARN: !GetAtt AuroraCluster.DBClusterArn
+        SECRET_ARN: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
+        DB_NAME: !Ref DatabaseName
+
+Parameters:
+  DatabaseName:
+    Type: String
+    Default: orders_db
+    Description: Name of the database created in the Aurora cluster.
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9_]*'
+    ConstraintDescription: Must begin with a letter and contain only alphanumeric characters and underscores.
+  MasterUsername:
+    Type: String
+    Default: outbox_admin
+    Description: Aurora master user name. The password is generated and managed by Amazon RDS in AWS Secrets Manager.
+    AllowedPattern: '[a-zA-Z][a-zA-Z0-9_]*'
+    MinLength: 2
+    MaxLength: 16
+  EventSourceName:
+    Type: String
+    Default: orders.service
+    Description: The 'source' field the relay sets on every event it publishes.
+  RelayRate:
+    Type: String
+    Default: rate(1 minute)
+    Description: How often EventBridge Scheduler runs the outbox relay.
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Aurora PostgreSQL. Holds the business table and the outbox table, so one
+  # transaction can write both. The RDS Data API is enabled so the functions
+  # reach the database over an IAM-authenticated endpoint instead of a VPC.
+  # ---------------------------------------------------------------------------
+  AuroraCluster:
+    Type: AWS::RDS::DBCluster
+    Properties:
+      Engine: aurora-postgresql
+      EngineMode: provisioned
+      # The Data API needs Aurora PostgreSQL 16.1+, 17.4+ or 18.3+. See the README.
+      EngineVersion: '17.7'
+      DatabaseName: !Ref DatabaseName
+      MasterUsername: !Ref MasterUsername
+      # RDS creates and rotates the master password secret. No password in this template.
+      ManageMasterUserPassword: true
+      StorageEncrypted: true
+      EnableHttpEndpoint: true
+      ServerlessV2ScalingConfiguration:
+        # 0 ACUs lets the cluster pause when idle. See the cost note in the README:
+        # while the relay schedule is enabled the cluster stays awake.
+        MinCapacity: 0
+        MaxCapacity: 2
+        SecondsUntilAutoPause: 300
+
+  AuroraInstance:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBClusterIdentifier: !Ref AuroraCluster
+      Engine: aurora-postgresql
+      DBInstanceClass: db.serverless
+      PubliclyAccessible: false
+
+  # ---------------------------------------------------------------------------
+  # The bus the relay publishes to. Each consumer gets its own rule, so you can
+  # add or remove one consumer at a time during cutover.
+  # ---------------------------------------------------------------------------
+  OrdersEventBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub '${AWS::StackName}-orders'
+
+  # ---------------------------------------------------------------------------
+  # One-time schema setup. Invoke this once after deploying to create the
+  # orders, outbox and processed_events tables.
+  # ---------------------------------------------------------------------------
+  SchemaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: schema.handler
+      Description: Creates the orders, outbox and processed_events tables. Safe to run more than once.
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
+        - Statement:
+            - Effect: Allow
+              Action: rds-data:ExecuteStatement
+              Resource: !GetAtt AuroraCluster.DBClusterArn
+
+  # ---------------------------------------------------------------------------
+  # The writer. Inserts the order row and the outbox row inside a single
+  # transaction, so an order can never exist without its event.
+  # ---------------------------------------------------------------------------
+  PlaceOrderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: place_order.handler
+      Description: Writes an order and its outbox row in one transaction.
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
+        - Statement:
+            - Effect: Allow
+              Action:
+                - rds-data:BeginTransaction
+                - rds-data:CommitTransaction
+                - rds-data:RollbackTransaction
+                - rds-data:ExecuteStatement
+              Resource: !GetAtt AuroraCluster.DBClusterArn
+
+  # ---------------------------------------------------------------------------
+  # The relay. Runs on a schedule, claims unsent outbox rows with
+  # FOR UPDATE SKIP LOCKED so two runs never publish the same row, publishes to
+  # EventBridge, then marks the rows sent.
+  # ---------------------------------------------------------------------------
+  RelayFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: relay.handler
+      Description: Publishes unsent outbox rows to EventBridge and marks them sent.
+      Environment:
+        Variables:
+          BUS_NAME: !Ref OrdersEventBus
+          EVENT_SOURCE: !Ref EventSourceName
+          BATCH_SIZE: '50'
+      Events:
+        OutboxPoll:
+          Type: ScheduleV2
+          Properties:
+            # Named after the stack so two deployments can coexist in one Region.
+            Name: !Sub '${AWS::StackName}-outbox-relay'
+            ScheduleExpression: !Ref RelayRate
+            Description: Polls the outbox table for unsent rows.
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
+        - Statement:
+            - Effect: Allow
+              Action:
+                - rds-data:BeginTransaction
+                - rds-data:CommitTransaction
+                - rds-data:RollbackTransaction
+                - rds-data:ExecuteStatement
+              Resource: !GetAtt AuroraCluster.DBClusterArn
+        - EventBridgePutEventsPolicy:
+            EventBusName: !Ref OrdersEventBus
+
+  # ---------------------------------------------------------------------------
+  # Three independent consumers. All three share one handler and differ only by
+  # the CONSUMER_NAME environment variable, which keeps the pattern short.
+  # Each has its own rule, its own retry policy and its own dead-letter queue.
+  # ---------------------------------------------------------------------------
+  InventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: consumer.handler
+      Description: Reserves stock for the order. Idempotent on the outbox row id.
+      Environment:
+        Variables:
+          CONSUMER_NAME: inventory
+      # The rule's DeadLetterConfig below only catches events EventBridge could not
+      # deliver. A handler that raises is retried by Lambda, then dropped unless the
+      # function itself has a failure destination, so both point at the same queue.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt InventoryDlq.Arn
+      Events:
+        OrderPlaced:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref OrdersEventBus
+            Pattern:
+              source:
+                - !Ref EventSourceName
+              detail-type:
+                - OrderPlaced
+            RetryPolicy:
+              MaximumRetryAttempts: 4
+              MaximumEventAgeInSeconds: 3600
+            DeadLetterConfig:
+              Type: SQS
+              QueueLogicalId: InventoryDlq
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
+        - Statement:
+            - Effect: Allow
+              Action: rds-data:ExecuteStatement
+              Resource: !GetAtt AuroraCluster.DBClusterArn
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt InventoryDlq.QueueName
+
+  NotificationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: consumer.handler
+      Description: Notifies the customer. Idempotent on the outbox row id.
+      Environment:
+        Variables:
+          CONSUMER_NAME: notification
+      # The rule's DeadLetterConfig below only catches events EventBridge could not
+      # deliver. A handler that raises is retried by Lambda, then dropped unless the
+      # function itself has a failure destination, so both point at the same queue.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt NotificationDlq.Arn
+      Events:
+        OrderPlaced:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref OrdersEventBus
+            Pattern:
+              source:
+                - !Ref EventSourceName
+              detail-type:
+                - OrderPlaced
+            RetryPolicy:
+              MaximumRetryAttempts: 4
+              MaximumEventAgeInSeconds: 3600
+            DeadLetterConfig:
+              Type: SQS
+              QueueLogicalId: NotificationDlq
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
+        - Statement:
+            - Effect: Allow
+              Action: rds-data:ExecuteStatement
+              Resource: !GetAtt AuroraCluster.DBClusterArn
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt NotificationDlq.QueueName
+
+  FulfillmentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: consumer.handler
+      Description: Starts fulfillment for the order. Idempotent on the outbox row id.
+      Environment:
+        Variables:
+          CONSUMER_NAME: fulfillment
+      # The rule's DeadLetterConfig below only catches events EventBridge could not
+      # deliver. A handler that raises is retried by Lambda, then dropped unless the
+      # function itself has a failure destination, so both point at the same queue.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt FulfillmentDlq.Arn
+      Events:
+        OrderPlaced:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref OrdersEventBus
+            Pattern:
+              source:
+                - !Ref EventSourceName
+              detail-type:
+                - OrderPlaced
+            RetryPolicy:
+              MaximumRetryAttempts: 4
+              MaximumEventAgeInSeconds: 3600
+            DeadLetterConfig:
+              Type: SQS
+              QueueLogicalId: FulfillmentDlq
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
+        - Statement:
+            - Effect: Allow
+              Action: rds-data:ExecuteStatement
+              Resource: !GetAtt AuroraCluster.DBClusterArn
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt FulfillmentDlq.QueueName
+
+Outputs:
+  SchemaFunctionName:
+    Description: Invoke once after deploying to create the tables
+    Value: !Ref SchemaFunction
+  PlaceOrderFunctionName:
+    Description: Invoke to write an order and its outbox row in one transaction
+    Value: !Ref PlaceOrderFunction
+  RelayFunctionName:
+    Description: Scheduled relay that publishes unsent outbox rows
+    Value: !Ref RelayFunction
+  EventBusName:
+    Description: Custom event bus the relay publishes to
+    Value: !Ref OrdersEventBus
+  ClusterArn:
+    Description: Aurora cluster ARN, used by the Data API
+    Value: !GetAtt AuroraCluster.DBClusterArn
+  SecretArn:
+    Description: RDS-managed master user secret ARN, used by the Data API
+    Value: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
+  InventoryDlqUrl:
+    Description: Dead-letter queue for the inventory consumer
+    Value: !Ref InventoryDlq
+  NotificationDlqUrl:
+    Description: Dead-letter queue for the notification consumer
+    Value: !Ref NotificationDlq
+  FulfillmentDlqUrl:
+    Description: Dead-letter queue for the fulfillment consumer
+    Value: !Ref FulfillmentDlq
