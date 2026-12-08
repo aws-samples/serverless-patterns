@@ -19,8 +19,22 @@ if [ -n "$BOT" ] && [ -z "$SECRET" ]; then
   echo "       (pick any hard-to-guess string; Telegram sends it back on every webhook call.)" >&2
   exit 1
 fi
+if ! [[ "$TID" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+  echo "ERROR: TENANT_ID must be 1-64 characters: letters, digits, _ or -." >&2; exit 1
+fi
 API="$(aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK" \
   --query "Stacks[0].Outputs[?OutputKey=='ApiEndpoint'].OutputValue" --output text)"
+
+# Create the tenant's directory (/tenants/<id>) on EFS. The tenant's MicroVM mounts
+# only this directory, so it must exist before the tenant's first cold start.
+OUT="$(mktemp)"
+ERR="$(aws lambda invoke --region "$REGION" --function-name "${STACK}-tenant-init" \
+  --cli-binary-format raw-in-base64-out --payload "{\"tenantId\":\"$TID\"}" \
+  --query FunctionError --output text "$OUT")"
+if [ "$ERR" != "None" ]; then
+  echo "ERROR: creating the tenant's EFS directory failed: $(cat "$OUT")" >&2; exit 1
+fi
+echo "tenant directory ready: $(cat "$OUT")"
 
 ITEM="{\"tenantId\":{\"S\":\"$TID\"},\"state\":{\"S\":\"COLD\"},\"generation\":{\"N\":\"0\"}"
 [ -n "$BOT" ]    && ITEM="$ITEM,\"botToken\":{\"S\":\"$BOT\"}"

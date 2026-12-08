@@ -2,10 +2,12 @@
 # Tenant-aware persistent EFS mount daemon.
 # Stays COMPLETELY quiet during image build (hard-NFS against unreachable IP
 # wedges the snapshot). Waits until the orchestrator injects a tenant id via
-# the sidecar (POST /tenant -> /var/run/tenant-id), then mounts the EFS and
-# binds THIS TENANT's subdir over the state dir, then bounces the gateway.
+# the sidecar (POST /tenant -> /var/run/tenant-id), then mounts ONLY this
+# tenant's directory (/tenants/<id>) over the state dir, then bounces the gateway.
+# The EFS root is never mounted in the VM. add-tenant.sh creates /tenants/<id>
+# beforehand through the stack's tenant-init function.
 STATE_DIR=/home/node/.openclaw
-EFS_DIR=/mnt/efs
+STAGE_DIR=/mnt/tenant
 MARKER=/var/run/efs-mounted
 TENANT_FILE=/var/run/tenant-id
 # Mount target: prefer the EFS DNS name (regional, resolves to the AZ mount-target
@@ -18,18 +20,19 @@ else
   echo "[efs-monitor] need EFS_ID or EFS_MOUNT_IP"; exit 1
 fi
 
-mkdir -p "$EFS_DIR"
+mkdir -p "$STAGE_DIR"
 until [ -s "$TENANT_FILE" ]; do sleep 2; done
 TENANT=$(tr -cd 'a-zA-Z0-9_-' < "$TENANT_FILE")
-echo "[efs-monitor] tenant '$TENANT' assigned; mount target ${EFS_HOST}; starting mount attempts"
+echo "[efs-monitor] tenant '$TENANT' assigned; mount target ${EFS_HOST}:/tenants/${TENANT}; starting mount attempts"
 
 while true; do
   if [ ! -f "$MARKER" ]; then
+    # Mount the tenant's directory only. It fails with "No such file or directory"
+    # until add-tenant.sh has created /tenants/<id>.
     if timeout 15 mount -t nfs4 -o nfsvers=4.1,rsize=1048576,wsize=1048576,hard,timeo=150,retrans=2 \
-         "${EFS_HOST}:/" "$EFS_DIR" 2>/tmp/efs-mount.err; then
-      echo "[efs-monitor] EFS mounted from ${EFS_HOST} at $(date -u +%FT%TZ)"
-      TDIR="$EFS_DIR/tenants/$TENANT"
-      mkdir -p "$TDIR"
+         "${EFS_HOST}:/tenants/${TENANT}" "$STAGE_DIR" 2>/tmp/efs-mount.err; then
+      echo "[efs-monitor] tenant dir mounted from ${EFS_HOST} at $(date -u +%FT%TZ)"
+      TDIR="$STAGE_DIR"
       if [ ! -f "$TDIR/openclaw.json" ]; then
         echo "[efs-monitor] tenant $TENANT first generation: seeding from local state"
         cp -a "$STATE_DIR/." "$TDIR/"
@@ -48,9 +51,6 @@ while true; do
       # discovered catalog (with correct text+image modalities) in here. On any
       # failure the static seed list shipped in the image stays as fallback.
       node /opt/poc/materialize-models.mjs "$TDIR/openclaw.json" || true
-      # Plugins must be root-owned or the gateway blocks them (see Dockerfile note);
-      # fix up trees seeded by older generations.
-      [ -d "$TDIR/npm" ] && chown -R root:root "$TDIR/npm" 2>/dev/null
       # Clear per-session /model pins on cold start. A pin to a since-retired Bedrock
       # model fails every turn INCLUDING the /model command that would clear it,
       # permanently deadlocking the session. Cold start (reap -> relaunch) is the safe
@@ -75,7 +75,16 @@ for k, e in d.items():
 if changed:
     json.dump(d, open(p, "w"), indent=1)
 HEAL
+      # The gateway runs as the non-root 'node' user, so it must own the state.
+      # Plugins must stay root-owned or the gateway blocks them (see Dockerfile note).
+      # Only touch files whose owner is wrong: a recursive chown over NFS costs one
+      # round trip per file, and the plugin tree alone holds thousands of files.
+      find "$TDIR" -path "$TDIR/npm" -prune -o ! -user node -exec chown -h node:node {} +
+      [ -d "$TDIR/npm" ] && find "$TDIR/npm" ! -user root -exec chown -h root:root {} + 2>/dev/null
+      # Bind the tenant dir over the state dir, then drop the staging mount so the
+      # tenant's directory is the only EFS path visible in the VM.
       mount --bind "$TDIR" "$STATE_DIR"
+      umount "$STAGE_DIR"
       touch "$MARKER"
       echo "[efs-monitor] state dir now EFS-backed for tenant $TENANT; bouncing gateway"
       pkill -f "openclaw.mjs gateway" || true
