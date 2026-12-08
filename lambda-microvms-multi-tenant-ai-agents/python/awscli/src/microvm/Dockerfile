@@ -14,10 +14,14 @@ RUN chmod +x /opt/poc/start.sh /opt/poc/efs-monitor.sh \
     && cp /opt/poc/openclaw.json /home/node/.openclaw/openclaw.json \
     && HOME=/home/node node /app/openclaw.mjs plugins install @openclaw/amazon-bedrock-provider \
     && chown -R node:node /home/node \
-    # OpenClaw blocks plugins owned by anyone other than root or the gateway's user
-    # ("suspicious ownership" guard); keep the plugin tree root:root so the 'node'
-    # gateway can load it but not change it.
-    && chown -R root:root /home/node/.openclaw/npm
+    # The plugin tree (~9,500 files) is image-owned, like the config: move it out of the
+    # state dir and leave a symlink, so tenant state on EFS holds one link instead of a
+    # copy that is slow to seed over NFS. OpenClaw blocks plugins owned by anyone other
+    # than root or the gateway's user ("suspicious ownership" guard); keep the tree
+    # root:root so the 'node' gateway can load it but not change it.
+    && mv /home/node/.openclaw/npm /opt/openclaw-npm \
+    && chown -R root:root /opt/openclaw-npm \
+    && ln -s /opt/openclaw-npm /home/node/.openclaw/npm
 
 ENV HOME=/home/node
 EXPOSE 18789 8080

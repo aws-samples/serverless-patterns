@@ -75,19 +75,31 @@ for k, e in d.items():
 if changed:
     json.dump(d, open(p, "w"), indent=1)
 HEAL
-      # The gateway runs as the non-root 'node' user, so it must own the state.
-      # Plugins must stay root-owned or the gateway blocks them (see Dockerfile note).
-      # Only touch files whose owner is wrong: a recursive chown over NFS costs one
-      # round trip per file, and the plugin tree alone holds thousands of files.
-      find "$TDIR" -path "$TDIR/npm" -prune -o ! -user node -exec chown -h node:node {} +
-      [ -d "$TDIR/npm" ] && find "$TDIR/npm" ! -user root -exec chown -h root:root {} + 2>/dev/null
+      # Plugins are image-owned (see Dockerfile): npm is a symlink to /opt/openclaw-npm.
+      # Tenant dirs seeded by older images hold a full copy; replace it with the link.
+      if [ ! -L "$TDIR/npm" ]; then
+        rm -rf "$TDIR/npm"
+        ln -s /opt/openclaw-npm "$TDIR/npm"
+      fi
+      # The gateway runs as the non-root 'node' user, so it must own the state. Only
+      # touch files whose owner is wrong: each chown over NFS is a round trip.
+      find "$TDIR" ! -user node -exec chown -h node:node {} +
       # Bind the tenant dir over the state dir, then drop the staging mount so the
       # tenant's directory is the only EFS path visible in the VM.
       mount --bind "$TDIR" "$STATE_DIR"
       umount "$STAGE_DIR"
+      # Restart the gateway against the EFS-backed state dir. It renames its process
+      # to 'openclaw-gateway' once started, so match both names. Wait for the old
+      # process to exit before setting the marker: the orchestrator treats marker +
+      # healthy gateway as ready, and must not see the old gateway's health.
+      echo "[efs-monitor] state dir now EFS-backed for tenant $TENANT; restarting gateway"
+      GW='openclaw\.mjs gateway|^openclaw-gateway'
+      OLD=$(pgrep -f "$GW")
+      [ -n "$OLD" ] && kill $OLD
+      for pid in $OLD; do
+        for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      done
       touch "$MARKER"
-      echo "[efs-monitor] state dir now EFS-backed for tenant $TENANT; bouncing gateway"
-      pkill -f "openclaw.mjs gateway" || true
     fi
   fi
   sleep 5
