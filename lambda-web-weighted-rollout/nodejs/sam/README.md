@@ -1,10 +1,12 @@
 # Weighted revision rollouts for an AWS Lambda Web Function behind Amazon CloudFront
 
-This pattern shows how to release new code to an **AWS Lambda Web Function** gradually: send a small share of traffic to the new release (a canary), increase it, then promote or roll back. Two fixed revision slots, **blue** and **green**, share one endpoint. Stack parameters set each slot's code version and traffic weight, so the template always matches what's serving traffic. Amazon CloudFront with Origin Access Control (OAC) sits in front, so you can watch the traffic split in a browser.
+This pattern shows how to release new code to an **AWS Lambda Web Function** gradually: send a small share of traffic to the new release (a canary), increase it, then promote or roll back. It's the AWS CloudFormation-managed approach: the revision weights live in the stack, so they don't drift from what the template says. Two fixed revision slots, **blue** and **green**, share one endpoint. Stack parameters set each slot's code version and traffic weight, so the template always matches what's serving traffic. Amazon CloudFront with Origin Access Control (OAC) sits in front, so you can watch the traffic split in a browser.
 
 The Lambda documentation recommends turning off automatic deployment and setting revision weights yourself for production workloads, and using automatic deployment to the latest revision for development and staging ([Deployment patterns](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-deployment.html)). This pattern implements the production approach as infrastructure as code.
 
-**Important:** this application uses various AWS services and there are costs associated with these services after the Free Tier usage. See the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. You are responsible for any AWS costs incurred. No warranty is implied in this example.
+Learn more about this pattern at Serverless Land Patterns: https://serverlessland.com/patterns/lambda-web-weighted-rollout-nodejs-sam
+
+Important: this application uses various AWS services and there are costs associated with these services after the Free Tier usage - please see the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. You are responsible for any AWS costs incurred. No warranty is implied in this example.
 
 ## Requirements
 
@@ -52,9 +54,13 @@ Viewer ──HTTPS──▶ CloudFront ──SigV4 (OAC)──▶ Web Function e
 
 ### Why two fixed slots
 
-Revisions are immutable, so new code always means a new revision. If the template declared one revision, every code change would replace the revision that's serving traffic. With two slots, new code only ever goes into the slot that has 0% of traffic. The other slot keeps serving, and it stays available as the rollback target until the next release.
+Revisions are immutable, so new code always means a new revision. CloudFormation replaces an `AWS::Lambda::WebFunctionRevision` resource when its code changes, so if the template declared one revision, every code change would replace the revision that's serving traffic and leave nothing to roll back to. With two fixed slots, each pinned to its own S3 object version, new code only ever goes into the slot that has 0% of traffic. The other slot keeps serving the previous release, and it stays available as the rollback target until the next release.
 
 The endpoint references both slots with `!GetAtt`, so you never copy revision IDs into the template. The SAM `AWS::Serverless::WebFunction` resource also supports `RevisionWeights`, but its keys are literal revision IDs and it generates one revision per deployment, so a canary would need template edits between deployments.
+
+### Without CloudFormation
+
+If you don't manage the function with CloudFormation, you can create revisions and set the endpoint's revision weights directly with the AWS CLI. See [Deployment patterns](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-deployment.html) in the Lambda documentation. Don't mix the two on one stack: see Limitations.
 
 ### Release flow
 
@@ -115,10 +121,11 @@ The commands below use `AWS_REGION`. Set it to the Region you deployed to. This 
 
 ### Monitoring a canary
 
-Web Function metrics have no revision dimension, so they can't separate the canary's errors from the live slot's. The app writes one JSON log line per request with its slot, release, path, and status. In CloudWatch Logs Insights, query the log group `/aws/lambda/web/lambda-web-weighted-rollout-web-function`:
+Web Function metrics have no revision dimension, so the metrics can't separate the canary's errors from the live slot's. The logs can. The app writes one JSON log line per request with its slot, release, path, and status, and Lambda writes each revision to its own log stream. In CloudWatch Logs Insights, query the log group `/aws/lambda/web/lambda-web-weighted-rollout-web-function`. Lambda wraps each app log line in its own JSON, so the query parses the `message` field:
 
-    filter ispresent(slot)
-    | stats count(*) as requests by slot, release, status
+    parse message /"slot":"(?<slot>[^"]+)","release":"(?<release>[^"]+)".*"status":(?<status>\d+)/
+    | filter ispresent(slot)
+    | stats count(*) by slot, release, status
 
 Decide your error and latency thresholds before you start the canary, then `shift` or `promote` only if the canary meets them.
 
@@ -149,7 +156,12 @@ This pattern keeps the baseline small so the rollout mechanics stay clear. Befor
 
     sam delete --stack-name "${STACK_NAME}" --region "${AWS_REGION}"
 
-Deleting the stack removes the Web Function, both revisions, the endpoint, the CloudFront distribution, and the log groups. It does **not** remove the code bucket, which lives outside the stack and also holds the packaged templates under `sam-artifacts/`. The bucket is versioned, so `aws s3 rm` would only add a delete marker and every earlier version would stay and keep billing ([Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html)).
+Deleting the stack removes the Web Function, both revisions, the endpoint, the CloudFront distribution, and the log groups. Lambda can write a last log line while the stack is deleted and create a log group again with no retention, so delete both log groups afterwards. An error that a group doesn't exist is fine:
+
+    aws logs delete-log-group --region "${AWS_REGION}" --log-group-name "/aws/lambda/web/${STACK_NAME}-web-function"
+    aws logs delete-log-group --region "${AWS_REGION}" --log-group-name "/aws/lambda/web/${STACK_NAME}-web-function.local"
+
+Deleting the stack does **not** remove the code bucket, which lives outside the stack and also holds the packaged templates under `sam-artifacts/`. The bucket is versioned, so `aws s3 rm` would only add a delete marker and every earlier version would stay and keep billing ([Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html)).
 
 If the bucket is dedicated to this pattern (for example, the one `./deploy.sh` created), remove every object version and delete marker, then delete the bucket:
 
