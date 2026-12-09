@@ -1,0 +1,10 @@
+{
+  "name": "large-job-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "worker.mjs",
+  "dependencies": {
+    "@aws-sdk/client-sqs": "^3.1186.0"
+  }
+}
