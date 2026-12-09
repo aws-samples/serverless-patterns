@@ -1,0 +1,166 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless patterns - Amazon S3 to Amazon SQS to AWS Lambda and AWS Elemental MediaConvert media worker (uksb-1tthgi812) (tag:s3-sqs-lambda-mediaconvert)
+
+Globals:
+  Function:
+    Runtime: python3.15
+    Architectures:
+      - x86_64
+
+Resources:
+  # Messages that fail 3 times land here so a bad upload can't block the queue.
+  MediaDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  # S3 sends one message per upload to incoming/. The queue absorbs bursts.
+  MediaQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      # At least 6 times the function timeout, as Lambda recommends.
+      VisibilityTimeout: 360
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt MediaDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  MediaQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref MediaQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt MediaQueue.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub arn:${AWS::Partition}:s3:::${AWS::StackName}-media-${AWS::AccountId}
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # One bucket with three prefixes:
+  #   incoming/    uploads land here, named by media ID (incoming/<media-id>.<ext>)
+  #   renditions/  outputs, at renditions/<media-id>/, so URLs keep the same media ID
+  #   quarantine/  files that aren't a supported image or video
+  # Only incoming/ sends events, so writing outputs never triggers the worker again.
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: MediaQueuePolicy
+    Properties:
+      # The name is built from the stack name so the queue policy can reference it.
+      # Use a lowercase stack name.
+      BucketName: !Sub ${AWS::StackName}-media-${AWS::AccountId}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      NotificationConfiguration:
+        QueueConfigurations:
+          - Event: s3:ObjectCreated:*
+            Queue: !GetAtt MediaQueue.Arn
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: incoming/
+
+  # MediaConvert assumes this role to read the source video and write the output.
+  MediaConvertRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: mediaconvert.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: MediaBucketAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${MediaBucket.Arn}/incoming/*
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub ${MediaBucket.Arn}/renditions/*
+
+  MediaWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.handler
+      MemorySize: 1024
+      Timeout: 60
+      Environment:
+        Variables:
+          MEDIA_BUCKET: !Ref MediaBucket
+          MEDIACONVERT_ROLE_ARN: !GetAtt MediaConvertRole.Arn
+      Events:
+        MediaUploads:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt MediaQueue.Arn
+            BatchSize: 5
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            # Caps how many copies of the worker run at once.
+            ScalingConfig:
+              MaximumConcurrency: 5
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:DeleteObject
+              Resource: !Sub ${MediaBucket.Arn}/incoming/*
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+              Resource: !Sub ${MediaBucket.Arn}/renditions/*
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub ${MediaBucket.Arn}/quarantine/*
+            # Lets a missing marker return 404 instead of 403.
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt MediaBucket.Arn
+            - Effect: Allow
+              Action: mediaconvert:CreateJob
+              Resource: !Sub arn:${AWS::Partition}:mediaconvert:${AWS::Region}:${AWS::AccountId}:queues/Default
+            - Effect: Allow
+              Action: iam:PassRole
+              Resource: !GetAtt MediaConvertRole.Arn
+              Condition:
+                StringEquals:
+                  iam:PassedToService: mediaconvert.amazonaws.com
+
+Outputs:
+  MediaBucketName:
+    Description: Upload to incoming/<media-id>.<ext> in this bucket
+    Value: !Ref MediaBucket
+  MediaQueueUrl:
+    Description: Queue that S3 sends upload events to
+    Value: !Ref MediaQueue
+  MediaDeadLetterQueueUrl:
+    Description: Messages that failed 3 times
+    Value: !Ref MediaDeadLetterQueue
+  MediaWorkerFunctionName:
+    Description: Worker function name
+    Value: !Ref MediaWorkerFunction
