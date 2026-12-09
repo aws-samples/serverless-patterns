@@ -1,0 +1,63 @@
+{
+  "title": "Amazon EventBridge to Amazon SQS background jobs with AWS Lambda and AWS Fargate",
+  "description": "Split background jobs by size on a custom EventBridge bus: an SQS queue consumed by Lambda for short work, a second queue drained by Fargate for oversize files.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "A producer publishes job events to a custom Amazon EventBridge bus. Two rules on that bus read the same field, detail.sizeBytes, and send each job to one of two Amazon SQS queues. EventBridge numeric matching does the comparison, so no code runs to decide which consumer handles a job.",
+      "Short jobs go to a queue consumed by an AWS Lambda function through an event source mapping. The mapping sets ReportBatchItemFailures, so a single bad message does not send its whole batch back to the queue, and a maximum concurrency, so a burst of jobs cannot exhaust the account's concurrency. Oversize jobs go to a second queue drained by an AWS Fargate task that scales up from zero on queue backlog, because these are the jobs that exceed Lambda's memory, ephemeral storage or timeout.",
+      "The two rules never both match, and an ambiguous size goes to the Fargate lane: a missing sizeBytes matches through an exists expression, and a size sent as a JSON string matches through a wildcard, which numeric matching alone would miss. The scaling metric counts in-flight messages as well as waiting ones, so a long job is not stopped by a scale-in while it is still running."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/eventbridge-sqs-lambda-fargate-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Using Lambda with Amazon SQS",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html"
+      },
+      {
+        "text": "Handling errors for an SQS event source, including partial batch responses",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html"
+      },
+      {
+        "text": "Comparison operators for use in EventBridge event patterns",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-create-pattern-operators.html"
+      },
+      {
+        "text": "Automatically scaling your Amazon ECS service",
+        "link": "https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "cdk deploy"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>cdk destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Ifeanyi Otuonye",
+      "bio": "Developer Advocate at AWS",
+      "github": "rextheking",
+      "twitter": "ifeanyi_otuonye"
+    }
+  ]
+}
