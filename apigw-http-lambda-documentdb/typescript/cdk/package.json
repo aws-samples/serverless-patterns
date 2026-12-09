@@ -28,7 +28,7 @@
     "aws-cdk-lib": "^2.277.0",
     "aws-lambda": "^1.0.7",
     "constructs": "^10.8.1",
-    "mongodb": "^6.2.0",
+    "mongodb": "^7.10.0",
     "source-map-support": "^0.5.21"
   }
 }
