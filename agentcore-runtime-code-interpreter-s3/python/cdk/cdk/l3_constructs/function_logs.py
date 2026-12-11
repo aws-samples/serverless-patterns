@@ -11,9 +11,6 @@ class FunctionLogs(Construct):
     deletion would leave those behind. This log group keeps 7 days of logs and is deleted with the stack.
     The aspect sets each function's LoggingConfig.LogGroup, as described in
     https://docs.aws.amazon.com/lambda/latest/dg/monitoring-cloudwatchlogs-loggroups.html
-    cdk.json turns off the @aws-cdk/aws-lambda:useCdkManagedLogGroup feature flag, which would
-    otherwise add a retained log group of its own for each Lambda function created with the L2
-    Function construct, such as the one behind AwsCustomResource.
     """
 
     def __init__(self, scope: Construct, construct_id: str) -> None:

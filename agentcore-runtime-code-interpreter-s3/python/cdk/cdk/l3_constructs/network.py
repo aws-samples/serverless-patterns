@@ -7,7 +7,7 @@ MIN_AVAILABILITY_ZONES = 2
 class Network(Construct):
     """Amazon VPC with isolated private subnets: no internet gateway and no NAT gateway,
     so code running in Code Interpreter sessions can reach only resources inside the VPC, plus
-    the Amazon S3 gateway endpoint that the CodeInterpreter construct adds. See
+    the Amazon S3 interface endpoint that the CodeInterpreter construct adds. See
     https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-vpc.html#agentcore-internet-access
 
     AgentCore supports VPC connectivity only in some Availability Zones, which it lists by
