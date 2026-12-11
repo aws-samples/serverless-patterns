@@ -50,7 +50,7 @@ Important: this application uses various AWS services and there are costs associ
 
 Pillow ships a compiled wheel for each platform, so the deployment package has to hold the Linux wheel for the function's architecture rather than the one for the machine you build on. `src/Makefile` takes care of this: `sam build` runs it, and it installs Pillow with pip's `--platform` flag, so no Docker is needed. It needs `make`, and runs on macOS and Linux, or on Windows under WSL or Git Bash.
 
-The architecture and Python version are set in two places that have to agree, `Architectures` and `Runtime` in `template.yaml` and the `--platform` and `--python-version` flags in `src/Makefile`. Note that Pillow 13 publishes `manylinux_2_28` wheels, so the older `manylinux2014` tag does not match them.
+The architecture and Python version are set in two places that have to agree: `Architectures` and `Runtime` in `template.yaml`, and `WHEEL_ARCH` and `PYTHON_VERSION` at the top of `src/Makefile`. To run on Graviton, set `arm64` in `Architectures` and `aarch64` in `WHEEL_ARCH`; Pillow names that architecture `aarch64` in its wheels while Lambda calls it `arm64`. If the wheel that gets installed does not match `WHEEL_ARCH`, the build stops and says so rather than producing a package that fails at run time. Note also that Pillow 13 publishes `manylinux_2_28` wheels, so the older `manylinux2014` tag does not match them.
 
 `boto3` is not in `src/requirements.txt`, because the Lambda Python runtime provides it.
 
