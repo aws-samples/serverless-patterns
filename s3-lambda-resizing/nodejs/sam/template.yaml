@@ -40,8 +40,8 @@ Resources:
       Handler: app.handler
       Runtime: nodejs24.x
       # sharp loads a prebuilt binary chosen at install time, so the deployment
-      # package has to match this architecture. src/Makefile installs the Linux
-      # x64 build. Change both together to move this function to arm64.
+      # package has to match this architecture. Keep this in step with
+      # SHARP_CPU in src/Makefile: x86_64 goes with x64, arm64 goes with arm64.
       Architectures:
         - x86_64
       MemorySize: 2048

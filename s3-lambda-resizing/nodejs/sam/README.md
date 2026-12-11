@@ -51,7 +51,7 @@ Important: this application uses various AWS services and there are costs associ
 
 sharp loads a prebuilt binary chosen when it is installed, so the deployment package has to hold the Linux binary for the function's architecture rather than the one for the machine you build on. `src/Makefile` takes care of this: `sam build` runs it, and it installs sharp with npm's `--os`, `--cpu` and `--libc` flags, so no Docker is needed. It needs `make` and npm 10 or later, and runs on macOS and Linux, or on Windows under WSL or Git Bash. The build fails with a clear message if the Linux binary does not end up in the package.
 
-The architecture is set in two places that have to agree, `Architectures` in `template.yaml` and `--cpu` in `src/Makefile`. Change both to move the function to Graviton. For more detail, see [sharp's installation notes for AWS Lambda](https://sharp.pixelplumbing.com/install/#aws-lambda).
+The architecture is set in two places that have to agree: `Architectures` in `template.yaml`, and `SHARP_CPU` at the top of `src/Makefile`. To run on Graviton, set `arm64` in `Architectures` and `arm64` in `SHARP_CPU`. If the binary that gets installed does not match `SHARP_CPU`, the build stops and says so rather than producing a package that fails at run time. For more detail, see [sharp's installation notes for AWS Lambda](https://sharp.pixelplumbing.com/install/#aws-lambda).
 
 ### Unit tests
 
