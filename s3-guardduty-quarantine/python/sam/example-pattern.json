@@ -1,0 +1,71 @@
+{
+  "title": "Quarantine Amazon S3 uploads with Amazon GuardDuty Malware Protection and AWS Lambda",
+  "description": "Hold uploads in a quarantine bucket until GuardDuty scans them, promote only the ones a completed scan cleared, and record every verdict in Amazon DynamoDB.",
+  "language": "Python",
+  "level": "300",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Amazon GuardDuty Malware Protection for Amazon S3 will tell you whether an uploaded object is malicious, but it does not move the object. This pattern is the half that acts on the answer: uploads land in a quarantine bucket and stay there, and only an object that a completed scan found nothing in is promoted to a separate clean bucket. Everything else is left exactly where it is, and every verdict is written to an Amazon DynamoDB audit table.",
+      "A Malware Protection plan points GuardDuty at the quarantine bucket. GuardDuty manages its own Amazon EventBridge rule to learn about new objects, reads and scans each one, and publishes the result to the default event bus, optionally also writing the verdict onto the object as a GuardDutyMalwareScanStatus tag. An EventBridge rule scoped to this stack's bucket invokes an AWS Lambda function with the scan result. The function copies a cleared object to the clean bucket, deletes the scanned version from quarantine, and records what it saw.",
+      "Only one outcome releases an object: a COMPLETED scan reporting NO_THREATS_FOUND. THREATS_FOUND is malicious, and UNSUPPORTED, ACCESS_DENIED and FAILED all mean the object was never actually scanned, which is not the same thing as being clean. Treating any of those as clean would release an unscanned file, so the function matches the two fields exactly and holds anything else.",
+      "Two details make the promotion trustworthy. Every call is version-qualified, because the scan result names the object version GuardDuty read and copying by key alone would promote whatever happens to be current when the function runs. And because GuardDuty delivers results at least once, the copy and the delete are both idempotent, while the audit item counts deliveries with an ADD expression rather than assuming there was one; a repeat shows up as a delivery count of two instead of being silently absorbed. On a repeat the quarantine copy has already gone, so the function checks the clean bucket before recording a promotion that never happened.",
+      "The verdict is written onto the promoted copy as a tag explicitly rather than copied from the source object, because GuardDuty writes its own tag at about the same time it publishes the event and copying tags can race with it. EventBridge invokes the function asynchronously, so an event that failed every retry would be dropped and leave an object sitting in quarantine with no record of why; the function therefore has an on-failure destination that writes the invocation record and the original event to an Amazon SQS queue after two retries."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Malware Protection for S3 in the Amazon GuardDuty User Guide",
+        "link": "https://docs.aws.amazon.com/guardduty/latest/ug/gdu-malware-protection-s3.html"
+      },
+      {
+        "text": "S3 object scan status and result status values",
+        "link": "https://docs.aws.amazon.com/guardduty/latest/ug/monitoring-malware-protection-s3-scans-gdu.html"
+      },
+      {
+        "text": "Monitoring S3 object scans with Amazon EventBridge, including the event schema",
+        "link": "https://docs.aws.amazon.com/guardduty/latest/ug/monitor-with-eventbridge-s3-malware-protection.html"
+      },
+      {
+        "text": "Using tag-based access control with Malware Protection for S3",
+        "link": "https://docs.aws.amazon.com/guardduty/latest/ug/tag-based-access-s3-malware-protection.html"
+      },
+      {
+        "text": "Retaining records of asynchronous Lambda invocations",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-retain-records.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Empty both buckets, including every version: <code>python3 tools/empty_buckets.py --stack-name STACK_NAME --confirm</code>.",
+      "Delete the stack: <code>sam delete</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Ifeanyi O.",
+      "bio": "Developer Experience Engineer at AWS",
+      "linkedin": "ifeanyi-otuonye",
+      "twitter": "ifeanyi_otuonye",
+      "github": "rextheking"
+    }
+  ]
+}

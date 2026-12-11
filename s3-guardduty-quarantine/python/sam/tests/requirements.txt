@@ -1,0 +1,8 @@
+# Only needed to run the unit tests on your own machine. The Lambda function
+# adds no dependencies, because boto3 ships with the Python runtime.
+#
+# The tests import the handler module, which creates its boto3 clients at
+# import time but makes no calls. Every API used here (S3 CopyObject with a
+# version-qualified CopySource, DynamoDB UpdateItem) long predates this floor,
+# so it is a currently-supported baseline rather than a feature requirement.
+boto3>=1.34.0
