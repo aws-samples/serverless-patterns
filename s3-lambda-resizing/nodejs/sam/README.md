@@ -63,8 +63,6 @@ npm install
 npm test
 ```
 
-==============================================
-
 ## Testing
 
 Run the following S3 CLI command to upload an image to the S3 bucket. Note, you must edit the {SourceBucketName} placeholder with the name of the S3 Bucket. This is provided in the stack outputs.
