@@ -1,6 +1,6 @@
 {
   "title": "Resizing images uploaded to Amazon S3 with AWS Lambda (Python)",
-  "description": "Create an AWS Lambda function that resizes images uploaded to Amazon S3.",
+  "description": "Create an AWS Lambda function that resizes images uploaded to Amazon S3, stores the source image metadata on the thumbnail, and skips uploads it has already resized.",
   "language": "Python",
   "level": "200",
   "framework": "AWS SAM",
@@ -9,7 +9,7 @@
     "text": [
       "An AWS Lambda function consumes events from an Amazon S3 bucket. The Lambda code reads the image metadata with Pillow, then writes a thumbnail to the destination bucket with that metadata stored on the new object.",
       "The thumbnail key is built from the source key, the width and the source ETag. Amazon S3 delivers event notifications at least once, so the function checks for that key first and skips an upload it has already resized.",
-      "This pattern deploys a Lambda function and two S3 buckets."
+      "This pattern deploys a Lambda function, two S3 buckets, and an SQS queue that receives any upload the function could not resize."
     ]
   },
   "gitHub": {

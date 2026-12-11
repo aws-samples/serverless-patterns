@@ -1,4 +1,8 @@
-# Dependencies for the unit tests. boto3 comes from the Lambda runtime at run
-# time, so it is only needed locally.
+# Dependencies for the unit tests. The Lambda Python runtime provides boto3 at
+# run time, so it is only needed locally.
 Pillow>=13.0,<14
-boto3>=1.34
+
+# 1.35.0 is the first release that sends IfNoneMatch on put_object, which the
+# handler relies on for its conditional write. An older version drops the field
+# and the write stops being conditional.
+boto3>=1.35.0

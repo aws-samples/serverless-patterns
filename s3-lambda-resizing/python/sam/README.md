@@ -10,6 +10,7 @@ Important: this application uses various AWS services and there are costs associ
 * [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html) installed and configured
 * [Git Installed](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)
 * [AWS Serverless Application Model](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-install.html) (AWS SAM) installed
+* [Python 3.11 or later](https://www.python.org/downloads/) installed, which is the version Pillow 13 requires, with a current pip. An older pip checks `Requires-Python` against the interpreter running the build rather than the `--python-version` the build asks for, and `sam build` then fails with `Package 'pillow' requires a different Python`. Upgrade with `python3 -m pip install --upgrade pip`.
 
 ## Deployment Instructions
 
@@ -19,9 +20,9 @@ Important: this application uses various AWS services and there are costs associ
     ```
 1. Change directory to the pattern directory:
     ```
-    cd s3-lambda-resizing/python/sam
+    cd serverless-patterns/s3-lambda-resizing/python/sam
     ```
-1. From the command line, use AWS SAM to build and deploy the AWS resources for the pattern as specified in the template.yml file:
+1. From the command line, use AWS SAM to build and deploy the AWS resources for the pattern as specified in the template.yaml file:
     ```
     sam build
     sam deploy --guided
@@ -43,6 +44,7 @@ Important: this application uses various AWS services and there are costs associ
 * The thumbnail key combines the source key, the width, and the first eight hex digits of the source ETag, so `white_dog.jpeg` becomes `white_dog-480w-20d9e4f8.jpg`. Any prefix on the source key is kept.
 * Amazon S3 delivers event notifications at least once, so the same upload can invoke the function more than once. Because the key is derived rather than random, the function can check whether that thumbnail already exists and skip the work. Replacing the object changes its ETag, which resolves to a new key, so an edited image is still processed.
 * Thumbnails go to a second bucket. Writing them back to the source bucket would invoke the function again.
+* Amazon S3 invokes the function asynchronously, so an upload that fails on every attempt would otherwise be dropped. After two retries, Lambda sends the event and the error to the `FailedResizeQueue` SQS queue, whose URL is in the stack outputs. An image rejected by the decompression bomb guard ends up there. See [retaining records of asynchronous invocations](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-retain-records.html).
 
 ### About the Pillow dependency
 
@@ -60,8 +62,6 @@ The tests cover the key derivation, the resize and the extracted metadata, and d
 python3 -m pip install -r tests/requirements.txt
 python3 -m unittest discover -s tests -v
 ```
-
-==============================================
 
 ## Testing
 
@@ -117,6 +117,11 @@ Skipping white_dog.jpeg: s3://{DestinationBucketName}/white_dog-480w-20d9e4f8.jp
 
 ## Cleanup
  
+1. Empty both buckets. AWS CloudFormation cannot delete a bucket that still holds objects, so the stack delete fails if you skip this.
+    ```bash
+    aws s3 rm s3://{SourceBucketName} --recursive
+    aws s3 rm s3://{DestinationBucketName} --recursive
+    ```
 1. Delete the stack
     ```bash
     sam delete --stack-name STACK_NAME
@@ -125,4 +130,16 @@ Skipping white_dog.jpeg: s3://{DestinationBucketName}/white_dog-480w-20d9e4f8.jp
     ```bash
     aws cloudformation list-stacks --query "StackSummaries[?contains(StackName,'STACK_NAME')].StackStatus"
     ```
+1. The function's log group is created by Amazon CloudWatch Logs rather than by the stack, so it outlives the delete. Remove it as well.
+    ```bash
+    aws logs delete-log-group --log-group-name /aws/lambda/STACK_NAME-ResizerFunction-XXXXXXXX
+    ```
+    Use the following to find the exact name.
+    ```bash
+    aws logs describe-log-groups --log-group-name-prefix /aws/lambda/STACK_NAME --query 'logGroups[].logGroupName'
+    ```
 ----
+
+Copyright 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+SPDX-License-Identifier: MIT-0
