@@ -9,8 +9,7 @@
     "text": [
       "The AWS SAM template deploys an AWS Lambda function, two Amazon S3 buckets and the IAM resources required to run the application. The Lambda function consumes <code>ObjectCreated</code> events from the source bucket, reads the image metadata with sharp, and writes a thumbnail to the destination bucket with that metadata stored on the new object.",
       "The thumbnail key is built from the source key, the width and the source ETag. Amazon S3 delivers event notifications at least once, so the function checks for that key first and skips an upload it has already resized."
-    ],
-    "test": ""
+    ]
   },
   "gitHub": {
     "template": {

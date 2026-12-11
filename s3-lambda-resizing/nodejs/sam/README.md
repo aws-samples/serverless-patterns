@@ -1,4 +1,4 @@
-# AWS Amazon S3 to AWS Lambda - Create a Lambda function that resizes images uploaded to S3
+# Amazon S3 to AWS Lambda - Create a Lambda function that resizes images uploaded to S3
 
 The AWS SAM template deploys an AWS Lambda function, two Amazon S3 buckets and the IAM resources required to run the application. The Lambda function consumes <code>ObjectCreated</code> events from the source bucket, reads the image metadata with sharp, and writes a thumbnail to the destination bucket with that metadata stored on the new object.
 
@@ -22,7 +22,7 @@ Important: this application uses various AWS services and there are costs associ
     ```
 1. Change directory to the pattern directory:
     ```
-    cd s3-lambda-resizing/nodejs/sam
+    cd serverless-patterns/s3-lambda-resizing/nodejs/sam
     ```
 1. From the command line, use AWS SAM to build and deploy the AWS resources for the pattern as specified in the template.yml file:
     ```
@@ -45,6 +45,7 @@ Important: this application uses various AWS services and there are costs associ
 * The thumbnail key combines the source key, the width, and the first eight hex digits of the source ETag, so `example.jpg` becomes `example-480w-51e122fc.jpg`. Any prefix on the source key is kept.
 * Amazon S3 delivers event notifications at least once, so the same upload can invoke the function more than once. Because the key is derived rather than random, the function can check whether that thumbnail already exists and skip the work. Replacing the object changes its ETag, which resolves to a new key, so an edited image is still processed.
 * Thumbnails go to a second bucket. Writing them back to the source bucket would invoke the function again.
+* Amazon S3 invokes the function asynchronously, so an upload that fails on every attempt would otherwise be dropped. After two retries, Lambda sends the event and the error to the `FailedResizeQueue` SQS queue, whose URL is in the stack outputs. See [retaining records of asynchronous invocations](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-retain-records.html).
 
 ### About the sharp dependency
 
@@ -121,6 +122,11 @@ INFO	Skipping example.jpg: s3://{DestinationBucketName}/example-480w-51e122fc.jp
 
 ## Cleanup
  
+1. Empty both buckets. AWS CloudFormation cannot delete a bucket that still holds objects, so the stack delete fails if you skip this.
+    ```bash
+    aws s3 rm s3://{SourceBucketName} --recursive
+    aws s3 rm s3://{DestinationBucketName} --recursive
+    ```
 1. Delete the stack
     ```bash
     aws cloudformation delete-stack --stack-name STACK_NAME
@@ -128,6 +134,14 @@ INFO	Skipping example.jpg: s3://{DestinationBucketName}/example-480w-51e122fc.jp
 1. Confirm the stack has been deleted
     ```bash
     aws cloudformation list-stacks --query "StackSummaries[?contains(StackName,'STACK_NAME')].StackStatus"
+    ```
+1. The function's log group is created by Amazon CloudWatch Logs rather than by the stack, so it outlives the delete. Remove it as well.
+    ```bash
+    aws logs delete-log-group --log-group-name /aws/lambda/STACK_NAME-ResizerFunction-XXXXXXXX
+    ```
+    Use the following to find the exact name.
+    ```bash
+    aws logs describe-log-groups --log-group-name-prefix /aws/lambda/STACK_NAME --query 'logGroups[].logGroupName'
     ```
 ----
 Copyright 2021 Amazon.com, Inc. or its affiliates. All Rights Reserved.

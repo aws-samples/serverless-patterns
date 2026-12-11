@@ -19,6 +19,15 @@ Resources:
     Properties:
       BucketName: !Ref DestinationBucketName   
 
+  ## Amazon S3 invokes the function asynchronously, so an upload that fails every
+  ## retry is dropped unless it has somewhere to go. This queue keeps those
+  ## events, along with the error, so they can be inspected or replayed.
+  FailedResizeQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
   ## Lambda function
   ResizerFunction:
     Type: AWS::Serverless::Function 
@@ -38,6 +47,14 @@ Resources:
       MemorySize: 2048
       # Decoding and resizing an image takes longer than the 3 second default.
       Timeout: 30
+      # Keep the event when an upload cannot be resized. Naming the queue type
+      # here is what lets AWS SAM add sqs:SendMessage to the function's role.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt FailedResizeQueue.Arn
       Policies:
         - S3ReadPolicy:
             BucketName: !Ref SourceBucketName
@@ -68,3 +85,6 @@ Outputs:
   FunctionArn:
     Value: !Ref ResizerFunction
     Description: ResizerFunction function  Arn
+  FailedResizeQueueUrl:
+    Value: !Ref FailedResizeQueue
+    Description: SQS queue holding uploads that could not be resized

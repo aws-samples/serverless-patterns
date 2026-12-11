@@ -124,6 +124,8 @@ const processRecord = async (record) => {
       // a read followed by a write, so two duplicate notifications running at
       // the same time can both get past it. This makes the slower one fail
       // instead of overwriting, which keeps one upload to one object.
+      // Needs @aws-sdk/client-s3 3.635.0 or later; an older client drops this
+      // field and the write stops being conditional.
       IfNoneMatch: '*'
     }))
   } catch (error) {
