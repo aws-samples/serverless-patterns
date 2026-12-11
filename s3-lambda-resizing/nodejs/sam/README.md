@@ -1,6 +1,6 @@
 # Amazon S3 to AWS Lambda - Create a Lambda function that resizes images uploaded to S3
 
-The AWS SAM template deploys an AWS Lambda function, two Amazon S3 buckets and the IAM resources required to run the application. The Lambda function consumes <code>ObjectCreated</code> events from the source bucket, reads the image metadata with sharp, and writes a thumbnail to the destination bucket with that metadata stored on the new object.
+The AWS SAM template deploys an AWS Lambda function, two Amazon S3 buckets, an SQS queue for uploads it could not resize, and the IAM resources required to run the application. The Lambda function consumes <code>ObjectCreated</code> events from the source bucket, reads the image metadata with sharp, and writes a thumbnail to the destination bucket with that metadata stored on the new object.
 
 Learn more about this pattern at Serverless Land Patterns: [https://serverlessland.com/patterns/s3-lambda-resizing-node](https://serverlessland.com/patterns/s3-lambda-resizing-node)
 
