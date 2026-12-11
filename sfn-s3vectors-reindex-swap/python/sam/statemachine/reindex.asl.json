@@ -1,0 +1,189 @@
+{
+  "Comment": "Rebuild an Amazon S3 Vectors index from scratch, then move a pointer to it. The live index is never written to, so a failed rebuild leaves it untouched.",
+  "StartAt": "ReadLivePointer",
+  "States": {
+    "ReadLivePointer": {
+      "Comment": "The SSM parameter is the only thing that says which index is live. Readers resolve it; this workflow is the only writer.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:ssm:getParameter",
+      "Parameters": {
+        "Name": "${PointerParameterName}"
+      },
+      "ResultSelector": {
+        "previousIndex.$": "$.Parameter.Value"
+      },
+      "Next": "NameNewIndex"
+    },
+
+    "NameNewIndex": {
+      "Comment": "A fresh name per run. States.UUID is used rather than a date so two runs on the same day cannot collide; ListIndexes reports creation times, and the pointer is what identifies the live index.",
+      "Type": "Pass",
+      "Parameters": {
+        "previousIndex.$": "$.previousIndex",
+        "newIndex.$": "States.Format('${IndexPrefix}-{}', States.UUID())"
+      },
+      "Next": "CreateNewIndex"
+    },
+
+    "CreateNewIndex": {
+      "Comment": "Chunk text is declared non-filterable so it does not count against the filterable metadata budget, which is much smaller than the total.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3vectors:createIndex",
+      "Parameters": {
+        "VectorBucketName": "${VectorBucketName}",
+        "IndexName.$": "$.newIndex",
+        "DataType": "float32",
+        "Dimension": ${Dimension},
+        "DistanceMetric": "cosine",
+        "MetadataConfiguration": {
+          "NonFilterableMetadataKeys": [
+            "text"
+          ]
+        }
+      },
+      "ResultPath": null,
+      "Next": "EmbedAndWrite"
+    },
+
+    "EmbedAndWrite": {
+      "Comment": "One child execution per batch of documents. MaxConcurrency is what keeps the aggregate write rate inside the per-index limit: each worker paces itself to one PutVectors call per (VectorsPerRequest x MaxConcurrency / TargetVectorsPerSecond) seconds.",
+      "Type": "Map",
+      "ItemReader": {
+        "Resource": "arn:aws:states:::s3:listObjectsV2",
+        "Parameters": {
+          "Bucket": "${SourceBucketName}",
+          "Prefix": "${SourcePrefix}"
+        }
+      },
+      "ItemBatcher": {
+        "MaxItemsPerBatch": ${DocumentsPerBatch},
+        "BatchInput": {
+          "indexName.$": "$.newIndex"
+        }
+      },
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "DISTRIBUTED",
+          "ExecutionType": "STANDARD"
+        },
+        "StartAt": "EmbedBatch",
+        "States": {
+          "EmbedBatch": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${EmbedFunctionArn}",
+              "Payload.$": "$"
+            },
+            "Retry": [
+              {
+                "Comment": "S3 Vectors answers 429 TooManyRequestsException when a rate limit is crossed. Bedrock throttles separately.",
+                "ErrorEquals": [
+                  "Lambda.TooManyRequestsException",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 6,
+                "BackoffRate": 2
+              }
+            ],
+            "ResultSelector": {
+              "written.$": "$.Payload.written",
+              "requests.$": "$.Payload.requests"
+            },
+            "End": true
+          }
+        }
+      },
+      "MaxConcurrency": ${MapConcurrency},
+      "ToleratedFailurePercentage": 0,
+      "ResultPath": "$.batches",
+      "Catch": [
+        {
+          "Comment": "A single failed batch means the new index is incomplete, so it is thrown away rather than promoted.",
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "DiscardNewIndex"
+        }
+      ],
+      "Next": "WasAnythingWritten"
+    },
+
+    "WasAnythingWritten": {
+      "Comment": "An empty source prefix produces zero batches and a successful Map. Promoting then would point readers at an empty index, so it is treated as a failure.",
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.batches[0]",
+          "IsPresent": true,
+          "Next": "PromotePointer"
+        }
+      ],
+      "Default": "DiscardNewIndex"
+    },
+
+    "PromotePointer": {
+      "Comment": "The cutover. Until this succeeds, readers keep using the previous index.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:ssm:putParameter",
+      "Parameters": {
+        "Name": "${PointerParameterName}",
+        "Value.$": "$.newIndex",
+        "Type": "String",
+        "Overwrite": true
+      },
+      "ResultPath": null,
+      "Next": "HadPreviousIndex"
+    },
+
+    "HadPreviousIndex": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.previousIndex",
+          "StringEquals": "none",
+          "Next": "Rebuilt"
+        }
+      ],
+      "Default": "RetireOldIndex"
+    },
+
+    "RetireOldIndex": {
+      "Comment": "Deleted only after the pointer has moved. An index left behind would keep costing storage.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3vectors:deleteIndex",
+      "Parameters": {
+        "VectorBucketName": "${VectorBucketName}",
+        "IndexName.$": "$.previousIndex"
+      },
+      "ResultPath": null,
+      "Next": "Rebuilt"
+    },
+
+    "Rebuilt": {
+      "Type": "Succeed"
+    },
+
+    "DiscardNewIndex": {
+      "Comment": "The rollback. The pointer was never touched, so this only has to remove the half-built index.",
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3vectors:deleteIndex",
+      "Parameters": {
+        "VectorBucketName": "${VectorBucketName}",
+        "IndexName.$": "$.newIndex"
+      },
+      "ResultPath": null,
+      "Next": "RebuildFailed"
+    },
+
+    "RebuildFailed": {
+      "Type": "Fail",
+      "Error": "RebuildFailed",
+      "Cause": "The index was not rebuilt. The incomplete index has been deleted and the pointer still names the previous index."
+    }
+  }
+}

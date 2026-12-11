@@ -1,0 +1,7 @@
+# Only needed to run tools/cleanup.py on your own machine. The Lambda function
+# adds no dependencies, because boto3 ships with the Python runtime.
+#
+# The floor is the version that introduced the s3vectors client. boto3 1.38.46
+# and earlier raise UnknownServiceError for it; 1.39.0 is the earliest release
+# that resolves it. The python3.13 Lambda runtime currently bundles 1.42.97.
+boto3>=1.39.0

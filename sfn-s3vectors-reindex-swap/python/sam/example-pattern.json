@@ -1,0 +1,71 @@
+{
+  "title": "Rebuild an Amazon S3 Vectors index nightly with AWS Step Functions and swap a pointer",
+  "description": "Re-embed every document into a new Amazon S3 Vectors index inside the per-index write limits, then move a pointer to it. A failed rebuild leaves the live index serving.",
+  "language": "Python",
+  "level": "400",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Re-embedding a corpus in place has an awkward window: while the writes are running, the index is a mixture of old and new vectors, and a failure halfway through leaves it that way. This pattern builds a complete new index on the side, then moves an AWS Systems Manager Parameter Store pointer to it in one step. Readers resolve that pointer instead of hardcoding an index name, so they are either fully on last night's index or fully on tonight's, and never on a half-written one.",
+      "Amazon EventBridge Scheduler starts an AWS Step Functions workflow on a nightly cron. The workflow reads the pointer to learn which index is live, names a new one, and creates it with a direct s3vectors:createIndex call. A Distributed Map then lists the source prefix in Amazon S3, groups the documents into batches, and runs one AWS Lambda invocation per batch. Each invocation reads its documents, splits them into overlapping chunks, embeds each chunk with Amazon Titan Text Embeddings V2 in Amazon Bedrock, and writes the results with PutVectors. Once the Map finishes, the workflow writes the new index name to the parameter and deletes the index it replaced. Creating the index, swapping the pointer and retiring the old index are all AWS SDK integrations rather than code, so the only custom code in the pattern is the step that has to combine Bedrock with S3 Vectors.",
+      "Staying inside the published write limits is the part worth reading closely, because the limit that binds is not the obvious one. Amazon S3 Vectors accepts 500 vectors per PutVectors call and 1,000 PutVectors requests per second per index, which together would allow 500,000 vectors per second, so the request rate never binds. The ceiling that does is 2,500 vectors inserted per second per index, which five full batches a second reaches exactly. Every worker writes to the same index, so each one paces itself to an equal slice of that shared budget: it waits VectorsPerRequest multiplied by MapConcurrency and divided by TargetVectorsPerSecond between calls, which at the defaults is one call per worker per second across five workers. Crossing a limit returns 429 TooManyRequestsException, so pacing is the primary control and the botocore standard retry mode is the backstop.",
+      "Because the live index is never written to, there is nothing to roll back on it. A worker that fails after its retries fails the whole Map, a Catch deletes the partly built index, and the execution ends without ever writing the pointer. An empty source prefix produces zero batches and a technically successful Map, so a separate guard treats that as a failure too rather than promoting an empty index. The Lambda function needs no on-failure destination, because Step Functions invokes it synchronously and a failure propagates into the Map instead of disappearing; the schedule, which is the one asynchronous hand-off, has a retry policy and a dead-letter queue.",
+      "One operational detail to plan for: each run creates its index through the S3 Vectors API rather than CloudFormation, so the index is not a stack resource. Deleting the stack cannot remove the vector bucket while an index exists in it, and the included tools/cleanup.py deletes the leftover indexes and empties the source bucket so that sam delete can finish."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "S3 Vectors limitations and restrictions, including the per-index write limits",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-limitations.html"
+      },
+      {
+        "text": "S3 Vectors best practices, on batching inserts and handling 429 responses",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-best-practices.html"
+      },
+      {
+        "text": "PutVectors API reference",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_S3VectorBuckets_PutVectors.html"
+      },
+      {
+        "text": "Using Distributed Map to process large data sets in Step Functions",
+        "link": "https://docs.aws.amazon.com/step-functions/latest/dg/use-dist-map-orchestrate-large-scale-parallel-workloads.html"
+      },
+      {
+        "text": "Amazon Titan Text Embeddings models",
+        "link": "https://docs.aws.amazon.com/bedrock/latest/userguide/titan-embedding-models.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the indexes the runs created and empty the source bucket: <code>python3 tools/cleanup.py --stack-name STACK_NAME --confirm</code>.",
+      "Delete the stack: <code>sam delete</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Ifeanyi O.",
+      "bio": "Developer Experience Engineer at AWS",
+      "linkedin": "ifeanyi-otuonye",
+      "twitter": "ifeanyi_otuonye",
+      "github": "rextheking"
+    }
+  ]
+}
