@@ -1,0 +1,3 @@
+# Byte code left behind by running the unit tests
+__pycache__/
+*.py[cod]

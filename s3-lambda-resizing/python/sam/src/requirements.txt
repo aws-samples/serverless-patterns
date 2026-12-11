@@ -1,2 +1,7 @@
-pillow
-boto3
+# A range rather than an exact pin, so the pattern picks up Pillow security
+# fixes without going stale, while a major release still needs a deliberate bump.
+Pillow>=13.0,<14
+
+# boto3 and botocore ship with the Lambda Python runtime, so they are not
+# bundled here. Add boto3 back if the function needs a newer version than the
+# runtime provides: https://docs.aws.amazon.com/lambda/latest/dg/lambda-python.html
