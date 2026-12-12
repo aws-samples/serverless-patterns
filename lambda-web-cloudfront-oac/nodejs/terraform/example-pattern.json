@@ -1,0 +1,55 @@
+{
+  "title": "AWS Lambda Web Functions behind Amazon CloudFront with Origin Access Control",
+  "description": "Use Terraform to serve a Node.js app through Amazon CloudFront and reject unsigned requests to a regional Lambda Web Function endpoint.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "patternGroup": "lambda-web-cloudfront-oac",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Terraform packages a local Node.js app and deploys it to an IAM-authenticated, regional AWS Lambda Web Function endpoint.",
+      "Amazon CloudFront signs origin requests with Origin Access Control. The resource policy grants invocation to the CloudFront service principal for this distribution only.",
+      "The app demonstrates viewer Authorization header forwarding and a route that caches a public response for 60 seconds."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Restrict access to an AWS Lambda Web Function origin",
+        "link": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-lambda-web.html"
+      },
+      {
+        "text": "Lambda Web Function endpoint access control",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/web-functions-endpoint-access-control.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Set <code>TF_VAR_aws_region</code> to a supported Region and <code>TF_VAR_name</code> to a unique name. Run <code>terraform init</code>, review <code>terraform plan</code>, then run <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Use the CloudFront and origin URLs from Terraform outputs. The CloudFront URL serves the app, and unsigned direct requests to the origin receive HTTP 403. See the README for header forwarding and caching checks."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> with the same inputs. Terraform removes CloudFront, the Web Function, both log groups, and the example's versioned code bucket."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matthew Enarle",
+      "bio": "AWS Community Builder in Serverless.",
+      "github": "mattenarle10"
+    }
+  ]
+}
