@@ -38,7 +38,7 @@ Important: this application uses various AWS services and there are costs associ
 
 - A pipe cannot target the newer Custom Event Bus type ([Amazon EventBridge Pipes targets](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-target.html)). This pattern uses a classic custom event bus, the kind that has rules.
 - The event type is the raw operation code (`c`, `u`, `d`), not a name such as `INSERT`.
-- AWS CloudFormation has no resource type for a CDC stream, so the stack creates it with one `createStream` call through the CDK `AwsCustomResource` ([Aurora DSQL CDC guide](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cdc-streams.html)). That construct adds a CDK-managed AWS Lambda function that is not in the data path.
+- The stack creates the CDC stream with the `AWS::DSQL::Stream` resource ([AWS CloudFormation reference](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-dsql-stream.html)) and deletes it with the stack. The cluster is not part of the stack: you create it in Deployment step 2. The stream settings are in the [Aurora DSQL CDC guide](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cdc-streams.html).
 - A record that is not `full` is dropped. A `full` record above 1 MB cannot become an event, because an Amazon EventBridge request is limited to 1 MB: after the retries it ends in the pipe dead-letter queue (step 5).
 - The pipe dead-letter message holds no record, only the shard and the sequence number of the batch. Read the record back within the 24 hour retention of the stream with `aws kinesis get-shard-iterator --shard-iterator-type AT_SEQUENCE_NUMBER` and `aws kinesis get-records`.
 - Deployed and tested in `us-west-2` and `us-east-1`.
@@ -177,13 +177,6 @@ Important: this application uses various AWS services and there are costs associ
     ```bash
     aws dsql update-cluster --identifier $CLUSTER_ID --no-deletion-protection-enabled
     aws dsql delete-cluster --identifier $CLUSTER_ID
-    ```
-
-4. The helper function of the custom resource writes its last log lines after AWS CloudFormation deletes its log group, so AWS Lambda creates the group again without retention. Delete it:
-
-    ```bash
-    for g in $(aws logs describe-log-groups --log-group-name-prefix DsqlCdcEventbridgePipesStack-CdcStreamCrLogs \
-      --query 'logGroups[].logGroupName' --output text); do aws logs delete-log-group --log-group-name $g; done
     ```
 
 ----

@@ -9,7 +9,6 @@ import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
-import * as cr from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 
 const SOURCE = 'dsql.cdc';
@@ -142,7 +141,8 @@ export class DsqlCdcEventbridgePipesStack extends cdk.Stack {
     route('InsertsRule', validationQueue, 'Inserts (c) go to the validation queue', 'c');
     route('DeletesRule', alertsQueue, 'Deletes (d) go to the alerts queue', 'd');
 
-    // Amazon Aurora DSQL CDC stream. AWS CloudFormation has no resource type for it, so one SDK call creates it.
+    // Amazon Aurora DSQL CDC stream: the role is the one Aurora DSQL assumes to write to the Kinesis stream.
+    // The trust policy names the cluster and any stream on it, because the stream id exists only after the stream is created.
     const dsqlCdcRole = new iam.Role(this, 'DsqlCdcRole', {
       assumedBy: new iam.ServicePrincipal('dsql.amazonaws.com', {
         conditions: {
@@ -160,45 +160,26 @@ export class DsqlCdcEventbridgePipesStack extends cdk.Stack {
         }),
       },
     });
-    const clusterArn = `arn:${partition}:dsql:${region}:${account}:cluster/${dsqlClusterId.valueAsString}`;
-    const cdcStreamCr = new cr.AwsCustomResource(this, 'DsqlCdcStream', {
-      installLatestAwsSdk: false,
-      onCreate: {
-        service: 'dsql',
-        action: 'createStream',
-        parameters: {
-          clusterIdentifier: dsqlClusterId.valueAsString,
-          targetDefinition: { kinesis: { streamArn: cdcStream.streamArn, roleArn: dsqlCdcRole.roleArn } },
-          ordering: 'UNORDERED',
-          format: 'JSON',
-        },
-        physicalResourceId: cr.PhysicalResourceId.fromResponse('streamIdentifier'),
+    // The AWS CDK has no L1 construct for this resource type yet, so the template resource is written out
+    const dsqlCdcStream = new cdk.CfnResource(this, 'DsqlCdcStream', {
+      type: 'AWS::DSQL::Stream',
+      properties: {
+        ClusterIdentifier: dsqlClusterId.valueAsString,
+        TargetDefinition: { Kinesis: { StreamArn: cdcStream.streamArn, RoleArn: dsqlCdcRole.roleArn } },
+        Ordering: 'UNORDERED',
+        Format: 'JSON',
       },
-      onDelete: {
-        service: 'dsql',
-        action: 'deleteStream',
-        parameters: { clusterIdentifier: dsqlClusterId.valueAsString, streamIdentifier: new cr.PhysicalResourceIdReference() },
-        ignoreErrorCodesMatching: 'ResourceNotFoundException',
-      },
-      policy: cr.AwsCustomResourcePolicy.fromStatements([
-        new iam.PolicyStatement({
-          actions: ['dsql:CreateStream', 'dsql:DeleteStream'],
-          resources: [clusterArn, `${clusterArn}/stream/*`],
-        }),
-        new iam.PolicyStatement({
-          actions: ['iam:PassRole'],
-          resources: [dsqlCdcRole.roleArn],
-          conditions: { StringEquals: { 'iam:PassedToService': 'dsql.amazonaws.com' } },
-        }),
-      ]),
-      logGroup: logGroup('CdcStreamCrLogs'),
     });
-    cdcStreamCr.node.addDependency(dsqlCdcRole, cdcStream);
+    // The type is in the AWS CloudFormation registry, but the CDK synth validation does not know it yet
+    cdk.Validations.of(dsqlCdcStream).acknowledge({
+      id: 'CloudFormation-Validate::F3006',
+      reason: 'AWS::DSQL::Stream is in the AWS CloudFormation registry but not in the CDK validation data yet',
+    });
 
     const output = (id: string, value: string, description: string) => new cdk.CfnOutput(this, id, { value, description });
     output('PipeName', pipeName, 'Amazon EventBridge pipe name');
     output('KinesisStreamName', cdcStream.streamName, 'Amazon Kinesis Data Streams stream that receives the CDC records');
-    output('CdcStreamId', cdcStreamCr.getResponseField('streamIdentifier'), 'Amazon Aurora DSQL CDC stream identifier');
+    output('CdcStreamId', dsqlCdcStream.getAtt('StreamIdentifier').toString(), 'Amazon Aurora DSQL CDC stream identifier');
     output('EventBusName', bus.eventBusName, 'Amazon EventBridge custom event bus; add rules and targets here');
     output('AuditQueueUrl', auditQueue.queueUrl, 'Receives every change');
     output('ValidationQueueUrl', validationQueue.queueUrl, 'Receives inserts');
