@@ -1,0 +1,70 @@
+{
+  "title": "Webhook ingress with Amazon API Gateway, AWS Lambda, and Amazon SQS in TypeScript",
+  "description": "Receive signed webhooks: verify the signature, answer 202, queue with a dead-letter queue, deduplicate by delivery ID, and replay",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An Amazon API Gateway HTTP API sends each webhook to an AWS Lambda function. The function checks the signature and rejects a stale timestamp. It then stores the raw payload in Amazon DynamoDB, queues it in Amazon Simple Queue Service (Amazon SQS), and answers 202.",
+      "Powertools for AWS Lambda idempotency makes a repeated delivery do nothing. Each sender has its own route throttle, queue, and dead-letter queue. A replay command queues a stored delivery again.",
+      "Routes require AWS IAM by default. For real senders, deploy with publicIntake. Their signature is then the only credential, and the function rejects every request until you store the signing secrets."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/webhook-ingress-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Idempotency in Powertools for AWS Lambda (TypeScript)",
+        "link": "https://docs.aws.amazon.com/powertools/typescript/latest/features/idempotency/?trk=37863b44-0fe3-41d9-aa9e-b9f93682a646&sc_channel=el"
+      },
+      {
+        "text": "Throttle requests to your HTTP APIs for better throughput",
+        "link": "https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-throttling.html?trk=37863b44-0fe3-41d9-aa9e-b9f93682a646&sc_channel=el"
+      },
+      {
+        "text": "Using dead-letter queues in Amazon SQS",
+        "link": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html?trk=37863b44-0fe3-41d9-aa9e-b9f93682a646&sc_channel=el"
+      },
+      {
+        "text": "Stripe: check the webhook signatures",
+        "link": "https://docs.stripe.com/webhooks"
+      },
+      {
+        "text": "GitHub: validate webhook deliveries",
+        "link": "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "If you have never used the AWS CDK in this account and Region, run <code>npx cdk bootstrap</code> once.",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "Run <code>npm test</code>. It needs no AWS account.",
+      "Send a signed request with curl and check for 202 and a row in the Deliveries table. The README has the commands.",
+      "Send a bad signature and check for 401."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>npx cdk destroy</code>, then check that the stack is gone."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Chase Grainger",
+      "bio": "Chase is a Developer Experience Engineer at Amazon Web Services (AWS) based in NYC.",
+      "linkedin": "chase-grainger"
+    }
+  ]
+}
