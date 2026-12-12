@@ -6,7 +6,7 @@ This example runs a Node.js HTTP server on AWS Lambda Web Functions. Amazon Clou
 
 - AWS credentials with permission to deploy the resources in this example.
 - Terraform 1.10 or later and a Region that supports [AWS Lambda Web Functions](https://docs.aws.amazon.com/lambda/latest/dg/web-functions.html).
-- Git, curl, jq, and OpenSSL for the commands below. Node.js is needed only to run the app locally.
+- Git, curl, jq, and OpenSSL for the commands below.
 
 The distribution, Web Function, code storage, and logs can incur AWS charges.
 
@@ -19,10 +19,10 @@ The distribution, Web Function, code storage, and logs can incur AWS charges.
    cd serverless-patterns/lambda-web-cloudfront-oac/nodejs/terraform
    ```
 
-2. Select a supported Region and a unique name. Use the same values when testing and destroying the example.
+2. Set `AWS_REGION` to a supported Region and choose a unique name. Use the same values when testing and destroying the example.
 
    ```bash
-   export TF_VAR_aws_region="$AWS_REGION"
+   export TF_VAR_aws_region="${AWS_REGION:?Set AWS_REGION}"
    export TF_VAR_name="web-oac-$(openssl rand -hex 4)"
    ```
 
@@ -36,13 +36,22 @@ The distribution, Web Function, code storage, and logs can incur AWS charges.
 
 ## How it works
 
-Terraform zips the local app and uploads it to a versioned S3 bucket. The Web Function revision uses that exact S3 object version. After a code update, Terraform creates a replacement revision and the regional endpoint follows the latest active revision.
+Terraform zips the local app and uploads it to a versioned Amazon S3 bucket. The Web Function revision uses that exact S3 object version. After a code update, Terraform creates a replacement revision and the regional endpoint follows the latest active revision.
 
 CloudFront uses HTTPS to reach the endpoint. Its OAC signs requests with `always-amz-auth` and `sigv4`. The Web Function policy grants the CloudFront service principal `lambda:InvokeWebFunctionEndpoint` for the endpoint ARN and conditions the grant on the distribution ARN. The managed `AllViewerExceptHostHeader` origin request policy lets CloudFront send the endpoint's own hostname as `Host`.
 
 The cache policy includes viewer `Authorization` and query strings in its cache key. This forwards the viewer header to the app. Both the minimum and default TTL are zero. The app opts into 60 seconds of caching for its public `/cached` response and sends `Cache-Control: no-store` for `/whoami`. The diagnostic route reports whether the viewer header arrived and keeps its value out of responses and logs. The route demonstrates forwarding a header and does not authenticate that header.
 
 ## Testing
+
+Run the local tests from this folder. The tests use a mock AWS provider and require no AWS credentials or deployed resources.
+
+```bash
+terraform init
+terraform test
+```
+
+After deploying the example, verify the endpoints and cache behavior.
 
 1. Read both URLs. CloudFront access can briefly return HTTP 403 while the invoke policy takes effect.
 
@@ -86,5 +95,7 @@ terraform state list
 After a successful destroy, `terraform state list` prints no resources.
 
 ----
+
+Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 SPDX-License-Identifier: MIT-0

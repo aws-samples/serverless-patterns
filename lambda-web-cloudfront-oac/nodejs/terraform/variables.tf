@@ -2,6 +2,11 @@ variable "aws_region" {
   description = "An AWS Region that supports Lambda Web Functions."
   type        = string
   nullable    = false
+
+  validation {
+    condition     = trimspace(var.aws_region) != ""
+    error_message = "Set aws_region to a non-empty AWS Region that supports Lambda Web Functions."
+  }
 }
 
 variable "name" {

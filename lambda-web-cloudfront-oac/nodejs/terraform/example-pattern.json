@@ -1,6 +1,6 @@
 {
   "title": "AWS Lambda Web Functions behind Amazon CloudFront with Origin Access Control",
-  "description": "Use Terraform to serve a Node.js app through CloudFront and reject unsigned requests to a regional Lambda Web Function endpoint.",
+  "description": "Use Terraform to serve a Node.js app through Amazon CloudFront and reject unsigned requests to a regional Lambda Web Function endpoint.",
   "language": "Node.js",
   "level": "200",
   "framework": "Terraform",

@@ -64,13 +64,28 @@ resource "aws_s3_bucket_policy" "code" {
   bucket = aws_s3_bucket.code.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "lambda.amazonaws.com" }
-      Action    = ["s3:GetObject", "s3:GetObjectVersion"]
-      Resource  = "${aws_s3_bucket.code.arn}/${aws_s3_object.package.key}"
-      Condition = { ArnLike = { "aws:SourceArn" = local.revision_arn } }
-    }]
+    Statement = [
+      {
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = [aws_s3_bucket.code.arn, "${aws_s3_bucket.code.arn}/*"]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+            # AWS can redact transport context for service-to-service requests.
+            "aws:PrincipalIsAWSService" = "false"
+          }
+        }
+      },
+      {
+        Effect    = "Allow"
+        Principal = { Service = "lambda.amazonaws.com" }
+        Action    = ["s3:GetObject", "s3:GetObjectVersion"]
+        Resource  = "${aws_s3_bucket.code.arn}/${aws_s3_object.package.key}"
+        Condition = { ArnLike = { "aws:SourceArn" = local.revision_arn } }
+      }
+    ]
   })
 
   depends_on = [aws_s3_bucket_public_access_block.code]
