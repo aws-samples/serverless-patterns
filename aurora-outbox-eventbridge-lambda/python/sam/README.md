@@ -133,6 +133,12 @@ If events need to carry more than that, keep the payload small and store the bul
 
 Each function writes to a log group declared in the template, so the logs expire on their own and are deleted with the stack rather than left behind. `LogRetentionInDays` sets the period. The groups are named after the stack rather than the generated function name: `/aws/lambda/STACK_NAME-schema`, `-place-order`, `-relay`, `-inventory`, `-notification` and `-fulfillment`.
 
+Deleting the stack invokes the schema function one last time, for the custom resource's `Delete`. Lambda writes that invocation's logs asynchronously, so they occasionally arrive after CloudFormation has removed the log group, which recreates an empty `/aws/lambda/STACK_NAME-schema`. If you see it after a delete, remove it with:
+
+```bash
+aws logs delete-log-group --log-group-name /aws/lambda/STACK_NAME-schema
+```
+
 ### Cost note
 
 The relay schedule polls every minute, which keeps the cluster awake. `MinCapacity` is 0 so the cluster pauses after five minutes of inactivity, but that only happens once the schedule is disabled or the stack is deleted. Delete the stack when you finish testing.
