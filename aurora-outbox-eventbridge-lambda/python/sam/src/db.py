@@ -19,8 +19,8 @@ DB_NAME = os.environ["DB_NAME"]
 # A cluster with MinCapacity 0 pauses when idle. The first call after a pause fails with
 # DatabaseResumingException while Aurora resumes it, so retry rather than fail the invoke.
 RESUME_ERRORS = ("DatabaseResumingException", "DatabaseNotFoundException")
-MAX_ATTEMPTS = 5
-RETRY_SECONDS = 5
+MAX_ATTEMPTS = int(os.environ.get("DB_MAX_ATTEMPTS", "8"))
+RETRY_SECONDS = int(os.environ.get("DB_RETRY_SECONDS", "5"))
 
 
 def _with_resume_retry(call, **kwargs):

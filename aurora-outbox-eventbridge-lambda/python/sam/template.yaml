@@ -11,10 +11,8 @@ Globals:
     Architectures:
       - arm64
     MemorySize: 256
-    # The relay and the writer talk to the Data API, which has to resume a paused cluster.
-    Timeout: 30
-    LoggingConfig:
-      LogFormat: JSON
+    # Data API calls may have to wait for a paused cluster to resume.
+    Timeout: 60
     Environment:
       Variables:
         # The Data API needs no VPC: it is an IAM-authenticated AWS API endpoint.
@@ -43,7 +41,11 @@ Parameters:
   RelayRate:
     Type: String
     Default: rate(1 minute)
-    Description: How often EventBridge Scheduler runs the outbox relay.
+    Description: How often Amazon EventBridge Scheduler runs the outbox relay.
+  LogRetentionInDays:
+    Type: Number
+    Default: 7
+    Description: How long to keep the functions' logs. The log groups are deleted with the stack.
 
 Resources:
   # ---------------------------------------------------------------------------
@@ -56,7 +58,8 @@ Resources:
     Properties:
       Engine: aurora-postgresql
       EngineMode: provisioned
-      # The Data API needs Aurora PostgreSQL 16.1+, 17.4+ or 18.3+. See the README.
+      # The Data API is available from a minimum minor version of each major
+      # version, for example 17.4 for Aurora PostgreSQL 17. See the README.
       EngineVersion: '17.7'
       DatabaseName: !Ref DatabaseName
       MasterUsername: !Ref MasterUsername
@@ -89,8 +92,8 @@ Resources:
       Name: !Sub '${AWS::StackName}-orders'
 
   # ---------------------------------------------------------------------------
-  # One-time schema setup. Invoke this once after deploying to create the
-  # orders, outbox and processed_events tables.
+  # Schema setup. The custom resource below runs this on create, so a deploy
+  # needs no follow-up step. Invoke the function directly to re-apply the DDL.
   # ---------------------------------------------------------------------------
   SchemaFunction:
     Type: AWS::Serverless::Function
@@ -98,6 +101,11 @@ Resources:
       CodeUri: src/
       Handler: schema.handler
       Description: Creates the orders, outbox and processed_events tables. Safe to run more than once.
+      # Longer than the others: it is the first thing to touch a brand new cluster.
+      Timeout: 180
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref SchemaFunctionLogGroup
       Policies:
         - AWSSecretsManagerGetSecretValuePolicy:
             SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
@@ -105,6 +113,18 @@ Resources:
             - Effect: Allow
               Action: rds-data:ExecuteStatement
               Resource: !GetAtt AuroraCluster.DBClusterArn
+
+  SchemaSetup:
+    Type: AWS::CloudFormation::CustomResource
+    DependsOn:
+      # The cluster has to be accepting Data API calls before the DDL runs.
+      - AuroraInstance
+      # Deleting the stack invokes this function again, which writes to its log
+      # group. Depending on the group here means the group outlives that call,
+      # so Lambda does not recreate it after CloudFormation removes it.
+      - SchemaFunctionLogGroup
+    Properties:
+      ServiceToken: !GetAtt SchemaFunction.Arn
 
   # ---------------------------------------------------------------------------
   # The writer. Inserts the order row and the outbox row inside a single
@@ -116,6 +136,9 @@ Resources:
       CodeUri: src/
       Handler: place_order.handler
       Description: Writes an order and its outbox row in one transaction.
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref PlaceOrderFunctionLogGroup
       Policies:
         - AWSSecretsManagerGetSecretValuePolicy:
             SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
@@ -131,7 +154,8 @@ Resources:
   # ---------------------------------------------------------------------------
   # The relay. Runs on a schedule, claims unsent outbox rows with
   # FOR UPDATE SKIP LOCKED so two runs never publish the same row, publishes to
-  # EventBridge, then marks the rows sent.
+  # EventBridge, then marks them sent. Rows EventBridge rejects get an attempt
+  # count instead of failing the batch.
   # ---------------------------------------------------------------------------
   RelayFunction:
     Type: AWS::Serverless::Function
@@ -139,11 +163,16 @@ Resources:
       CodeUri: src/
       Handler: relay.handler
       Description: Publishes unsent outbox rows to EventBridge and marks them sent.
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref RelayFunctionLogGroup
       Environment:
         Variables:
           BUS_NAME: !Ref OrdersEventBus
           EVENT_SOURCE: !Ref EventSourceName
           BATCH_SIZE: '50'
+          # Attempts at publishing one row before the relay leaves it alone.
+          MAX_ATTEMPTS: '5'
       Events:
         OutboxPoll:
           Type: ScheduleV2
@@ -177,6 +206,9 @@ Resources:
       CodeUri: src/
       Handler: consumer.handler
       Description: Reserves stock for the order. Idempotent on the outbox row id.
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref InventoryFunctionLogGroup
       Environment:
         Variables:
           CONSUMER_NAME: inventory
@@ -210,7 +242,13 @@ Resources:
             SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
         - Statement:
             - Effect: Allow
-              Action: rds-data:ExecuteStatement
+              Action:
+                # The claim and the work share a transaction, so that it can be
+                # rolled back when the work fails.
+                - rds-data:BeginTransaction
+                - rds-data:CommitTransaction
+                - rds-data:RollbackTransaction
+                - rds-data:ExecuteStatement
               Resource: !GetAtt AuroraCluster.DBClusterArn
         - SQSSendMessagePolicy:
             QueueName: !GetAtt InventoryDlq.QueueName
@@ -221,12 +259,12 @@ Resources:
       CodeUri: src/
       Handler: consumer.handler
       Description: Notifies the customer. Idempotent on the outbox row id.
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref NotificationFunctionLogGroup
       Environment:
         Variables:
           CONSUMER_NAME: notification
-      # The rule's DeadLetterConfig below only catches events EventBridge could not
-      # deliver. A handler that raises is retried by Lambda, then dropped unless the
-      # function itself has a failure destination, so both point at the same queue.
       EventInvokeConfig:
         MaximumRetryAttempts: 2
         DestinationConfig:
@@ -254,7 +292,11 @@ Resources:
             SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
         - Statement:
             - Effect: Allow
-              Action: rds-data:ExecuteStatement
+              Action:
+                - rds-data:BeginTransaction
+                - rds-data:CommitTransaction
+                - rds-data:RollbackTransaction
+                - rds-data:ExecuteStatement
               Resource: !GetAtt AuroraCluster.DBClusterArn
         - SQSSendMessagePolicy:
             QueueName: !GetAtt NotificationDlq.QueueName
@@ -265,12 +307,12 @@ Resources:
       CodeUri: src/
       Handler: consumer.handler
       Description: Starts fulfillment for the order. Idempotent on the outbox row id.
+      LoggingConfig:
+        LogFormat: JSON
+        LogGroup: !Ref FulfillmentFunctionLogGroup
       Environment:
         Variables:
           CONSUMER_NAME: fulfillment
-      # The rule's DeadLetterConfig below only catches events EventBridge could not
-      # deliver. A handler that raises is retried by Lambda, then dropped unless the
-      # function itself has a failure destination, so both point at the same queue.
       EventInvokeConfig:
         MaximumRetryAttempts: 2
         DestinationConfig:
@@ -298,21 +340,74 @@ Resources:
             SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
         - Statement:
             - Effect: Allow
-              Action: rds-data:ExecuteStatement
+              Action:
+                - rds-data:BeginTransaction
+                - rds-data:CommitTransaction
+                - rds-data:RollbackTransaction
+                - rds-data:ExecuteStatement
               Resource: !GetAtt AuroraCluster.DBClusterArn
         - SQSSendMessagePolicy:
             QueueName: !GetAtt FulfillmentDlq.QueueName
 
+  # ---------------------------------------------------------------------------
+  # Log groups are declared so they are deleted with the stack rather than left
+  # behind, and so the logs expire instead of being kept forever.
+  # ---------------------------------------------------------------------------
+  SchemaFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-schema'
+      RetentionInDays: !Ref LogRetentionInDays
+
+  PlaceOrderFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-place-order'
+      RetentionInDays: !Ref LogRetentionInDays
+
+  RelayFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-relay'
+      RetentionInDays: !Ref LogRetentionInDays
+
+  InventoryFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-inventory'
+      RetentionInDays: !Ref LogRetentionInDays
+
+  NotificationFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-notification'
+      RetentionInDays: !Ref LogRetentionInDays
+
+  FulfillmentFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-fulfillment'
+      RetentionInDays: !Ref LogRetentionInDays
+
 Outputs:
-  SchemaFunctionName:
-    Description: Invoke once after deploying to create the tables
-    Value: !Ref SchemaFunction
   PlaceOrderFunctionName:
     Description: Invoke to write an order and its outbox row in one transaction
     Value: !Ref PlaceOrderFunction
   RelayFunctionName:
     Description: Scheduled relay that publishes unsent outbox rows
     Value: !Ref RelayFunction
+  SchemaFunctionName:
+    Description: Invoke to re-apply the schema. The stack already runs it on create
+    Value: !Ref SchemaFunction
+  InventoryFunctionName:
+    Description: Inventory consumer, for reading its logs
+    Value: !Ref InventoryFunction
+  NotificationFunctionName:
+    Description: Notification consumer, for reading its logs
+    Value: !Ref NotificationFunction
+  FulfillmentFunctionName:
+    Description: Fulfillment consumer, for reading its logs
+    Value: !Ref FulfillmentFunction
   EventBusName:
     Description: Custom event bus the relay publishes to
     Value: !Ref OrdersEventBus

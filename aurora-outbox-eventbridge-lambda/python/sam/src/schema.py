@@ -1,7 +1,17 @@
-"""Creates the tables the pattern needs. Invoke once after deploying.
+"""Creates the tables the pattern needs.
 
-Every statement uses IF NOT EXISTS, so running it again is harmless.
+The stack runs this through a CloudFormation custom resource on create, so a deploy
+needs no follow-up step. You can also invoke the function directly to re-apply the
+schema; every statement uses IF NOT EXISTS, so running it again is harmless.
+
+cfnresponse is only available to functions whose code is inline in the template, so
+the response is sent here instead. Every path answers CloudFormation, including
+failures, so a broken deploy fails fast rather than waiting out the timeout.
 """
+
+import json
+import traceback
+import urllib.request
 
 import db
 
@@ -17,6 +27,8 @@ STATEMENTS = [
     )
     """,
     # The outbox. Written in the same transaction as the order, read by the relay.
+    # attempts and last_error track rows EventBridge rejected, so one bad row does
+    # not hold up the rows behind it.
     """
     CREATE TABLE IF NOT EXISTS outbox (
         id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -24,9 +36,14 @@ STATEMENTS = [
         event_type   text        NOT NULL,
         payload      jsonb       NOT NULL,
         created_at   timestamptz NOT NULL DEFAULT now(),
-        sent_at      timestamptz
+        sent_at      timestamptz,
+        attempts     integer     NOT NULL DEFAULT 0,
+        last_error   text
     )
     """,
+    # Keeps an outbox table created by an earlier version of this pattern working.
+    "ALTER TABLE outbox ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0",
+    "ALTER TABLE outbox ADD COLUMN IF NOT EXISTS last_error text",
     # Lets the relay find unsent rows in insertion order without scanning sent ones.
     """
     CREATE INDEX IF NOT EXISTS outbox_unsent_idx
@@ -46,8 +63,52 @@ STATEMENTS = [
 ]
 
 
-def handler(event, context):
+def _apply():
     for statement in STATEMENTS:
         db.execute(statement)
-    print(f"Applied {len(STATEMENTS)} statements")
+    print(json.dumps({"statements": len(STATEMENTS)}))
     return {"statements": len(STATEMENTS)}
+
+
+def _respond(event, context, status, data):
+    body = json.dumps(
+        {
+            "Status": status,
+            "Reason": f"See CloudWatch log stream {context.log_stream_name}",
+            "PhysicalResourceId": event.get("PhysicalResourceId")
+            or context.log_stream_name,
+            "StackId": event["StackId"],
+            "RequestId": event["RequestId"],
+            "LogicalResourceId": event["LogicalResourceId"],
+            "Data": data,
+        }
+    ).encode()
+    request = urllib.request.Request(
+        event["ResponseURL"],
+        data=body,
+        method="PUT",
+        headers={"content-type": "", "content-length": str(len(body))},
+    )
+    with urllib.request.urlopen(request) as response:
+        print(json.dumps({"cloudformation_response": response.status, "status": status}))
+
+
+def handler(event, context):
+    request_type = event.get("RequestType")
+
+    # A direct invoke, e.g. to re-apply the schema by hand.
+    if request_type is None:
+        return _apply()
+
+    try:
+        # Update needs no work: the statements are idempotent and the tables hold data.
+        # Delete needs none either, because the cluster goes with the stack.
+        data = _apply() if request_type == "Create" else {"skipped": request_type}
+        _respond(event, context, "SUCCESS", data)
+    except Exception as error:
+        traceback.print_exc()
+        # Report the failure instead of re-raising, so CloudFormation gets one answer
+        # and the stack rolls back now rather than after the custom resource timeout.
+        _respond(event, context, "FAILED", {"error": str(error)[:900]})
+
+    return {"requestType": request_type}

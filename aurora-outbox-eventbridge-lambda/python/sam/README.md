@@ -23,8 +23,8 @@ Important: this application uses various AWS services and there are costs associ
 * [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html) installed and configured
 * [Git Installed](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)
 * [AWS Serverless Application Model](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-install.html) (AWS SAM) installed
-* A default VPC in the Region you deploy to. Aurora places the cluster in the default DB subnet group.
-* The template pins Aurora PostgreSQL 17.7 because the RDS Data API requires version 16.1 or later, 17.4 or later, or 18.3 or later. Check [supported Regions and engine versions](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.Aurora_Fea_Regions_DB-eng.Feature.Data_API.html) before changing it.
+* A default Amazon VPC in the Region you deploy to. Aurora places the cluster in the default DB subnet group.
+* The template pins Aurora PostgreSQL 17.7. The RDS Data API is available from a minimum minor version of each major version, for example 17.4 for Aurora PostgreSQL 17, and 13.11, 14.8, 15.3, 16.1 and 18.3 for the others. Check [supported Regions and engine versions](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.Aurora_Fea_Regions_DB-eng.Feature.Data_API.html) before changing it, because the minimums differ by Region.
 
 ## Deployment Instructions
 
@@ -49,14 +49,14 @@ Important: this application uses various AWS services and there are costs associ
 
 1. Note the outputs from the SAM deployment process. These contain the resource names and/or ARNs which are used for testing.
 
-1. Create the tables by invoking the schema function once. Use the `SchemaFunctionName` output:
+    A CloudFormation custom resource creates the `orders`, `outbox` and `processed_events` tables during the deployment, so there is no follow-up step. To re-apply the schema later, invoke the schema function with the `SchemaFunctionName` output:
     ```bash
     aws lambda invoke --function-name ENTER_SCHEMA_FUNCTION_NAME response.json && cat response.json
     ```
 
 ## How it works
 
-The cluster holds three tables, created by the schema function:
+The cluster holds three tables, created during deployment by the schema function:
 
 * `orders` stands in for your business table.
 * `outbox` holds one row per event, with a `sent_at` column that is null until the relay publishes it.
@@ -64,9 +64,11 @@ The cluster holds three tables, created by the schema function:
 
 `PlaceOrderFunction` opens a transaction, inserts the order, inserts the outbox row, and commits. Both rows become visible at the same moment, so an order can never exist without its event, and no call to EventBridge happens inside the transaction where it could fail halfway.
 
-`RelayFunction` runs on an EventBridge Scheduler schedule, every minute by default. It selects unsent rows with `FOR UPDATE SKIP LOCKED`, which locks the rows it claims and skips rows another run already holds, so two overlapping relays never publish the same row. It calls `PutEvents` in batches of 10, then sets `sent_at` and commits.
+`RelayFunction` runs on an Amazon EventBridge Scheduler schedule, every minute by default. It selects unsent rows with `FOR UPDATE SKIP LOCKED`, which locks the rows it claims and skips rows another run already holds, so two overlapping relays never publish the same row. It calls `PutEvents` in batches of 10, then sets `sent_at` and commits.
 
 Publishing happens before the commit. If the commit fails after a successful publish, the rows stay unsent and go out again on the next run. Delivery is therefore at-least-once, which is why each consumer is idempotent: it inserts the outbox row id into `processed_events` with `ON CONFLICT DO NOTHING` and skips the event when the insert affects no rows.
+
+The claim and the work share one transaction, and that detail matters. Committing the claim first and then doing the work would mean a failure leaves the claim behind, so every Lambda retry reports a duplicate, returns successfully, and the work is silently dropped instead of reaching the failure destination. Rolling back releases the claim so the retry does the work for real.
 
 `InventoryFunction`, `NotificationFunction` and `FulfillmentFunction` each have their own EventBridge rule matching `source` and `detail-type`. One failing consumer does not affect the other two. All three share one handler and differ only by the `CONSUMER_NAME` environment variable, to keep the pattern short. In a real service each is its own codebase, and each owns its own datastore rather than sharing this cluster.
 
@@ -96,9 +98,40 @@ Each consumer has its own rule, so you can disable one by setting its rule `Stat
 
 ### Volume
 
-A one-minute poll suits a steady trickle of events. At higher volume, or when you want lower latency, replace the polling relay with change data capture: AWS DMS reads the Postgres write-ahead log into Amazon Kinesis Data Streams, and an EventBridge Pipe forwards to the same bus. The writer, the tables, and all three consumers stay exactly as they are.
+A one-minute poll suits a steady trickle of events. At higher volume, or when you want lower latency, replace the polling relay with change data capture: AWS Database Migration Service reads the Postgres write-ahead log into Amazon Kinesis Data Streams, and an Amazon EventBridge Pipes pipe forwards to the same bus. The writer, the tables, and all three consumers stay exactly as they are.
 
 If your system of record is Amazon DynamoDB rather than a relational database, see the [outbox pattern with Amazon DynamoDB and Amazon EventBridge](https://serverlessland.com/patterns/dynamodb-streams-to-eventbridge-outbox-pattern), which starts from DynamoDB Streams.
+
+### Rows EventBridge rejects
+
+`PutEvents` can reject individual entries while accepting the rest of the batch. The relay records rejections per row instead of failing the batch, because one permanently bad row would otherwise roll back every run, hold up the newer rows behind it, and republish the good rows from its batch every minute.
+
+A rejected row keeps `sent_at` null, has `attempts` incremented and `last_error` set, and is retried on later runs until `attempts` reaches `MAX_ATTEMPTS` (5 by default). After that the relay leaves it alone so the queue keeps moving. Find those rows with:
+
+```bash
+aws rds-data execute-statement \
+  --resource-arn ENTER_CLUSTER_ARN \
+  --secret-arn ENTER_SECRET_ARN \
+  --database orders_db \
+  --sql "SELECT id, event_type, attempts, last_error FROM outbox WHERE sent_at IS NULL AND attempts >= 5" \
+  --format-records-as JSON \
+  --query formattedRecords --output text
+```
+
+Fix the cause, then set `attempts` back to 0 to let the relay pick the row up again.
+
+### Event and payload size
+
+Two limits bound how much an outbox row can carry, and the relay respects both:
+
+* [`PutEvents`](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-putevents.html#eb-putevent-size) takes at most 10 entries, and the whole request must stay under 1 MB. That limit is on the request rather than on one entry, so the relay packs a batch by total size as well as by count. A row whose own entry would fill a request is rejected without being sent, because it can never succeed.
+* The RDS Data API returns at most 1 MB per result set. With large payloads, lower `BATCH_SIZE` so a batch of outbox rows fits.
+
+If events need to carry more than that, keep the payload small and store the bulk elsewhere, for example in Amazon S3 with a pointer in the event. That is the claim check pattern.
+
+### Logs
+
+Each function writes to a log group declared in the template, so the logs expire on their own and are deleted with the stack rather than left behind. `LogRetentionInDays` sets the period. The groups are named after the stack rather than the generated function name: `/aws/lambda/STACK_NAME-schema`, `-place-order`, `-relay`, `-inventory`, `-notification` and `-fulfillment`.
 
 ### Cost note
 
@@ -124,15 +157,17 @@ The relay schedule polls every minute, which keeps the cluster awake. `MinCapaci
     aws lambda invoke --function-name ENTER_RELAY_FUNCTION_NAME response.json && cat response.json
     ```
 
-    It reports how many rows it published:
+    It reports how many rows it published, and how many EventBridge rejected:
     ```json
-    {"published": 1}
+    {"published": 1, "rejected": 0}
     ```
 
-3. Check that all three consumers ran. Each logs a single JSON line:
+3. Check that all three consumers ran. Each logs a single JSON line. The template names each log group after the stack, so substitute your stack name:
     ```bash
-    aws logs tail /aws/lambda/ENTER_INVENTORY_FUNCTION_NAME --since 5m
+    aws logs tail /aws/lambda/STACK_NAME-inventory --since 5m
     ```
+
+    The other two are `STACK_NAME-notification` and `STACK_NAME-fulfillment`. The `InventoryFunctionName`, `NotificationFunctionName` and `FulfillmentFunctionName` outputs give the function names themselves.
 
     ```json
     {"consumer": "inventory", "event_id": "...", "order_id": "...", "status": "processed"}
@@ -145,7 +180,7 @@ The relay schedule polls every minute, which keeps the cluster awake. `MinCapaci
 
     The rows are already marked sent, so nothing is republished:
     ```json
-    {"published": 0}
+    {"published": 0, "rejected": 0}
     ```
 
 5. Confirm the consumers are idempotent. Replay the same event straight to the bus, using the `EventBusName` output and the `event_id` from step 1:
@@ -226,6 +261,6 @@ The relay publishes this to the bus. The `event_id` is the outbox row id, which 
     aws cloudformation list-stacks --query "StackSummaries[?contains(StackName,'STACK_NAME')].StackStatus"
     ```
 ----
-Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 SPDX-License-Identifier: MIT-0
