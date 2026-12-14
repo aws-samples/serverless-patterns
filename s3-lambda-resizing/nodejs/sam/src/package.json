@@ -1,16 +1,16 @@
 {
   "name": "resizer",
   "version": "1.0.0",
-  "description": "",
+  "description": "Creates a thumbnail of an image uploaded to Amazon S3",
   "main": "app.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test ../tests/*.test.js"
   },
   "keywords": [],
   "author": "James Beswick",
   "license": "MIT-0",
   "dependencies": {
-    "gm": "^1.25.0",
-    "@aws-sdk/client-s3": "^3.32.0"
+    "sharp": "^0.35.6",
+    "@aws-sdk/client-s3": "^3.635.0"
   }
 }
