@@ -8,9 +8,9 @@
     "headline": "How it works",
     "text": [
       "An AWS Lambda event source mapping reads batches of JSON events from Amazon Kinesis Data Streams and invokes a short function.",
-      "The function sends each batch to the Amazon S3 Tables PutRows API as newline-delimited JSON. S3 Tables validates every row against the table schema, writes the accepted rows into Parquet files and commits them as Apache Iceberg snapshots, with no ingestion job, compaction job or catalog integration to run for the writes.",
-      "PutRows rejects the whole request when one row does not match the schema. The function then splits the batch until each invalid row is alone, writes the valid rows and sends each invalid row with its error to an Amazon Simple Queue Service (Amazon SQS) queue.",
-      "Throttling and server errors make Lambda retry from the first record that is not written yet. PutRows is at-least-once, so deduplicate on the event_id column at query time."
+      "The function sends each batch to the Amazon S3 Tables <code>PutRows</code> API as newline-delimited JSON. S3 Tables validates every row against the table schema, writes the accepted rows into Parquet files and commits them as Apache Iceberg snapshots, with no ingestion job, compaction job or catalog integration to run for the writes.",
+      "<code>PutRows</code> rejects the whole request when one row does not match the schema. The function then splits the batch until each invalid row is alone, writes the valid rows and sends each invalid row with its error to an Amazon Simple Queue Service (Amazon SQS) queue.",
+      "Throttling and server errors make Lambda retry from the first record that is not written yet. <code>PutRows</code> is at-least-once, so deduplicate on the <code>event_id</code> column at query time."
     ]
   },
   "gitHub": {
