@@ -1,6 +1,6 @@
 {
   "title": "Event-Driven Data Pipeline with AWS Lambda Durable Functions",
-  "description": "This serverless pattern demonstrates building an event-driven pipeline using AWS Lambda Durable Functions with direct SQS Event Source Mapping",
+  "description": "This serverless pattern demonstrates building an event-driven pipeline as a durable workflow using AWS Lambda Durable Functions with direct SQS Event Source Mapping",
   "language": "Python",
   "level": "200",
   "framework": "AWS SAM",

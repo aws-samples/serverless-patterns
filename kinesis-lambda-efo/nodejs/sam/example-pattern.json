@@ -1,6 +1,6 @@
 {
   "title": "Amazon Kinesis to AWS Lambda with enhanced fan-out",
-  "description": "Create an AWS Kinesis Data Stream that invokes a Lambda function using enhanced fan-out",
+  "description": "Create an AWS Kinesis Data Stream that invokes a Lambda function using enhanced fan-out for event-driven applications",
   "language": "Node.js",
   "level": "300",
   "framework": "AWS SAM",

@@ -1,6 +1,6 @@
 {
   "title": "Amazon EventBridge Scheduler to AWS Lambda with Dual Dead Letter Queues",
-  "description": "Creates an EventBridge schedule to invoke a Lambda function with dual DLQs for comprehensive failure handling",
+  "description": "Creates an EventBridge schedule to invoke a Lambda function for scheduled tasks, with dual DLQs for comprehensive failure handling",
   "language": "Python",
   "level": "200",
   "framework": "AWS SAM",

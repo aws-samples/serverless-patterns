@@ -1,6 +1,6 @@
 {
   "title": "Upload file up to 5GB to Amazon S3 bucket using presigned URL",
-  "description": "This project deploys Amazon API Gateway with AWS Lambda integration. The Java based Lambda function generates presigned S3 URL.",
+  "description": "This project deploys Amazon API Gateway with AWS Lambda integration. The Java based Lambda function generates presigned S3 URL for file uploads.",
   "language": "Java",
   "level": "200",
   "framework": "AWS SAM",
