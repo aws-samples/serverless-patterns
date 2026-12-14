@@ -50,10 +50,12 @@ The app uploads each file to `incoming/<media-id>.<ext>`, using the media ID it 
 1. The function reads the object's CRC64NVME checksum, which S3 adds to new uploads by default. If `renditions/<media-id>/_source.json` already holds the same checksum, the file was already processed and the function skips it.
 1. The function reads the first 16 bytes of the file to tell what it is. It doesn't trust the file name or content type.
     * **JPEG, PNG or WebP:** the function resizes it with Pillow to 320 and 1280 pixels wide, and writes `w320.jpg` and `w1280.jpg`.
-    * **MP4 or MOV:** the function starts a MediaConvert job that writes `video.mp4`. The job's client request token is built from the media ID and checksum, so a repeated event doesn't start a second job. The job runs on its own after the function returns.
-    * **Anything else:** the function moves the file to `quarantine/`.
+    * **MP4 or MOV:** the function starts a MediaConvert job that writes `video.mp4`. The job's client request token is built from the media ID and checksum, so MediaConvert ignores a repeat of the same request within one minute. After that, the `_source.json` marker skips the repeat. The job runs on its own after the function returns.
+    * **Anything else:** the function moves the file to `quarantine/`. That includes empty files, HEIC and AVIF images, and audio-only M4A files.
 1. The function writes `_source.json` with the checksum. If the same media ID is uploaded again with new bytes, the checksum differs, and the outputs are replaced at the same paths.
 1. The function reports failed messages one by one, so only those go back to the queue. A message that fails 3 times moves to the dead-letter queue.
+
+The function writes the marker when it starts the MediaConvert job, not when the job finishes. If a job fails, uploading the same bytes again is skipped. To retry, upload new bytes, or delete `renditions/<media-id>/_source.json` first. To track job results, add an Amazon EventBridge rule for MediaConvert job state changes.
 
 The bucket blocks all public access. To serve the renditions, put Amazon CloudFront in front of the `renditions/` prefix.
 

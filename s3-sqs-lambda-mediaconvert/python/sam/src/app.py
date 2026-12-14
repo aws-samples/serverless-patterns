@@ -69,6 +69,11 @@ def process(key):
         logger.info("Same bytes already processed, skipping %s", key)
         return
 
+    # An empty file has no bytes to read, so a range request would fail.
+    if head["ContentLength"] == 0:
+        quarantine(key, name)
+        return
+
     first_bytes = s3.get_object(Bucket=BUCKET, Key=key, Range="bytes=0-15")["Body"].read()
     kind = detect_kind(first_bytes)
 
@@ -94,9 +99,10 @@ def detect_kind(data):
         return "image"
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image"
-    # MP4 and MOV files have an "ftyp" box at byte 4. HEIC and AVIF images use
-    # the same box, so leave those brands out.
-    if data[4:8] == b"ftyp" and data[8:12] not in (b"heic", b"heix", b"mif1", b"msf1", b"avif"):
+    # MP4 and MOV files have an "ftyp" box at byte 4. HEIC and AVIF images and
+    # audio-only M4A files use the same box, so leave those brands out.
+    not_video = (b"heic", b"heix", b"mif1", b"msf1", b"avif", b"M4A ", b"M4B ", b"M4P ")
+    if data[4:8] == b"ftyp" and data[8:12] not in not_video:
         return "video"
     return None
 

@@ -58,6 +58,11 @@ Resources:
       # The name is built from the stack name so the queue policy can reference it.
       # Use a lowercase stack name.
       BucketName: !Sub ${AWS::StackName}-media-${AWS::AccountId}
+      # SSE-S3 is the default for new buckets. It's set here so it's explicit.
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
