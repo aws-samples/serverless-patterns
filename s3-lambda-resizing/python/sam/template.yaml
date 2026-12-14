@@ -23,16 +23,43 @@ Resources:
     Properties:
       BucketName: !Ref DestinationBucketName   
 
+  ## Amazon S3 invokes the function asynchronously, so an upload that fails every
+  ## retry is dropped unless it has somewhere to go. This queue keeps those
+  ## events, along with the error, so they can be inspected or replayed. An image
+  ## rejected by the decompression bomb guard arrives here.
+  FailedResizeQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
   ## Lambda function
   ResizerFunction:
     Type: AWS::Serverless::Function 
+    # Built via src/Makefile so Pillow's Linux wheel is installed without
+    # needing Docker, whatever platform the build runs on.
+    Metadata:
+      BuildMethod: makefile
     Properties:
       CodeUri: src/
       Handler: app.lambda_handler
       Runtime: python3.14
+      # Pillow loads a compiled wheel chosen at install time, so the deployment
+      # package has to match this architecture. Keep this in step with
+      # WHEEL_ARCH in src/Makefile: x86_64 goes with x86_64, arm64 with aarch64.
+      Architectures:
+        - x86_64
       MemorySize: 2048
-      Layers:
-        - !Sub 'arn:aws:lambda:${AWS::Region}:175033217214:layer:graphicsmagick:2'
+      # Decoding and resizing an image takes longer than the 3 second default.
+      Timeout: 30
+      # Keep the event when an upload cannot be resized. Naming the queue type
+      # here is what lets AWS SAM add sqs:SendMessage to the function's role.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt FailedResizeQueue.Arn
       Policies:
         - S3ReadPolicy:
             BucketName: !Ref SourceBucketName
@@ -41,6 +68,7 @@ Resources:
       Environment:
         Variables:
           DESTINATION_BUCKETNAME: !Ref DestinationBucketName              
+          THUMBNAIL_WIDTH: 480
       Events:
         FileUpload:
           Type: S3
@@ -62,3 +90,6 @@ Outputs:
   FunctionArn:
     Value: !Ref ResizerFunction
     Description: ResizerFunction function  Arn
+  FailedResizeQueueUrl:
+    Value: !Ref FailedResizeQueue
+    Description: SQS queue holding uploads that could not be resized
