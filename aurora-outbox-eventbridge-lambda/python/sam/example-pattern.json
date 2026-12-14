@@ -8,7 +8,7 @@
     "headline": "How it works",
     "text": [
       "This pattern removes the dual write between a database and an event bus. The writer function stores an order and an outbox row in one Amazon Aurora PostgreSQL transaction, so an order can never exist without the event that announces it.",
-      "An Amazon EventBridge Scheduler schedule runs a relay function every minute. It claims unsent outbox rows with FOR UPDATE SKIP LOCKED, publishes them to an EventBridge bus and marks them sent, so overlapping runs never publish the same row.",
+      "An Amazon EventBridge Scheduler schedule runs a relay function every minute. It claims unsent outbox rows with <code>FOR UPDATE SKIP LOCKED</code>, publishes them to an EventBridge bus and marks them sent, so overlapping runs never publish the same row.",
       "Delivery is at-least-once. Three consumer functions subscribe through their own rules and record each outbox row id they handle, so a repeated event is skipped. All functions reach the database through the RDS Data API, so the pattern needs no VPC, driver or connection pool."
     ]
   },
