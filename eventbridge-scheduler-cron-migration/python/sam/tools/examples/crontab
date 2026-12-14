@@ -1,0 +1,16 @@
+# An ordinary crontab, the kind that accumulates on a VM over a few years.
+#
+# The "# job:" comment names the schedule that the next line becomes. Without it
+# the importer derives a name from the command, which works but reads less well.
+#
+# MAILTO is how a crontab reports failure: it emails whoever still reads that
+# mailbox. There is no schedule equivalent, so the importer skips the line. The
+# stack replaces it with a run-history record and a completion alarm.
+MAILTO="ops@example.com"
+PATH=/usr/local/bin:/usr/bin:/bin
+
+# job: nightly-report
+0 2 * * * /usr/local/bin/nightly-report.sh --full
+
+# job: hourly-sync
+0 * * * * /usr/local/bin/sync-inventory.sh

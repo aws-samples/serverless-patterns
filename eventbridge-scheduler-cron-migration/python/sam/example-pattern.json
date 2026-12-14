@@ -1,0 +1,71 @@
+{
+  "title": "Migrate cron to Amazon EventBridge Scheduler with AWS Lambda and Amazon DynamoDB",
+  "description": "Replace cron on a VM: import a crontab as one schedule per job, keep an execution record, alarm on a missing completion, and catch up a missed schedule.",
+  "language": "Python",
+  "level": "300",
+  "framework": "AWS SAM",
+  "tags": ["cron", "scheduler", "migration", "catch-up"],
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern replaces cron on a VM with Amazon EventBridge Scheduler. An import script reads an existing crontab, converts each line into a Scheduler cron expression, and creates one schedule per entry targeting a single AWS Lambda dispatcher. Nothing has to be rewritten job by job, because the crontab is the input. The dispatcher routes on the job name carried in the schedule payload, so the number of schedules matches the number of crontab lines without deploying one Lambda function per job. Every schedule is created in its own schedule group, so the migration can be listed, disabled or removed as a unit.",
+      "Converting a crontab is not a copy and paste. A Scheduler cron expression has six fields rather than five, numbers the days of the week from Sunday as 1 rather than 0, and cannot use the asterisk wildcard in both day fields at once, so a line carried across unchanged can move a Monday job to Sunday or be rejected outright. The importer handles all three conversions, and refuses the lines Scheduler cannot express faithfully rather than creating a schedule that fires on the wrong days. Those include @reboot, which has no equivalent because there is no instance to boot, and a crontab that restricts both the day of the month and the day of the week, which cron treats as a logical OR. A dry run prints the converted expressions, and every refusal with its reason, before anything is created.",
+      "The dispatcher writes an execution record to an Amazon DynamoDB table when a run starts and updates it when the run finishes, keyed on the scheduled window taken from the schedule's own context attributes rather than from the clock inside the function. Keying on the window is what lets a retry update the same record instead of creating a second one, and what lets the catch-up function tell a missed schedule apart from a completed one. A marker item per job holds the last completed window and only ever moves forward.",
+      "On completion the dispatcher publishes a metric, and a CloudWatch alarm that treats missing data as breaching fires when that metric does not arrive inside the expected window. The alarm watches for absence rather than for errors, because the failure a crontab hides is the run that never started: it produces no output, no exit code and no mail, so nothing fires. A catch-up function reads each job's marker, lists the windows that should have fired while no schedule was running, and replays them idempotently, which closes the gap a deployment leaves behind.",
+      "A schedule survives reboots because there is no host to reboot and no crontab to lose along with it. Jobs can be migrated one at a time by importing a single entry or by creating every schedule disabled and enabling them individually, and a rollback is one call to disable one schedule."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Schedule types on EventBridge Scheduler, including the six cron fields and the day-of-week numbering",
+        "link": "https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html"
+      },
+      {
+        "text": "Adding context attributes, used here to pass the scheduled time into the run record",
+        "link": "https://docs.aws.amazon.com/scheduler/latest/UserGuide/managing-schedule-context-attributes.html"
+      },
+      {
+        "text": "Managing a schedule: time zones, flexible time windows, retries and dead-letter queues",
+        "link": "https://docs.aws.amazon.com/scheduler/latest/UserGuide/managing-schedule.html"
+      },
+      {
+        "text": "Configuring how CloudWatch alarms treat missing data",
+        "link": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/AlarmThatSendsEmail.html#alarms-and-missing-data"
+      },
+      {
+        "text": "Quotas for EventBridge Scheduler, including the schedule count that completed one-time schedules consume",
+        "link": "https://docs.aws.amazon.com/scheduler/latest/UserGuide/scheduler-quotas.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the schedules the importer created, then delete the stack: <code>sam delete</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Ifeanyi O.",
+      "bio": "Developer Experience Engineer at AWS",
+      "linkedin": "ifeanyi-otuonye",
+      "twitter": "ifeanyi_otuonye",
+      "github": "rextheking"
+    }
+  ]
+}

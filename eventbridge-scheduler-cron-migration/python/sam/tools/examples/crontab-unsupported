@@ -1,0 +1,23 @@
+# Crontab lines that EventBridge Scheduler cannot express faithfully.
+#
+# Run the importer against this file to see each one refused with the reason.
+# The importer prints them and exits non-zero rather than creating a schedule
+# that fires on the wrong days:
+#
+#   python3 tools/import_crontab.py --crontab tools/examples/crontab-unsupported \
+#       --dispatcher-arn X --role-arn Y --group Z --dry-run
+
+# No instance boots, so there is no boot to run at. Move this work into the
+# deployment, or into the catch-up function if it must run once afterwards.
+# job: warm-cache
+@reboot /usr/local/bin/warm-cache.sh
+
+# cron ORs the two day fields: this means "the 1st of the month OR any Monday".
+# A cron expression cannot say that, because one of the two day fields has to be
+# "?". Split it into two schedules.
+# job: month-start-or-monday
+0 3 1 * 1 /usr/local/bin/partial-reindex.sh
+
+# Out of range: minute 60 does not exist.
+# job: typo-minute
+60 1 * * * /usr/local/bin/typo.sh

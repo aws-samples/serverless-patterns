@@ -1,0 +1,3 @@
+# boto3 and botocore ship with the Lambda Python runtime, so this pattern adds
+# no dependencies. Pin boto3 here only if you need a newer version than the
+# runtime provides.

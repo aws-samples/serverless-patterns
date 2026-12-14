@@ -1,0 +1,15 @@
+{
+  "timezone": "America/New_York",
+  "jobs": [
+    {
+      "name": "nightly-report",
+      "cron": "0 2 * * *",
+      "command": "/usr/local/bin/nightly-report.sh --full"
+    },
+    {
+      "name": "hourly-sync",
+      "cron": "0 * * * *",
+      "command": "/usr/local/bin/sync-inventory.sh"
+    }
+  ]
+}
