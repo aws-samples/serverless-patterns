@@ -4,7 +4,7 @@ This pattern streams JSON events from Amazon Kinesis Data Streams into an Apache
 
 Learn more about this pattern at Serverless Land Patterns: https://serverlessland.com/patterns/kinesis-lambda-s3tables-putrows-typescript-cdk
 
-Important: this application uses various AWS services and there are costs associated with these services after the Free Tier usage - please see the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. The Amazon Kinesis Data Streams shard bills for every hour the stack exists, so run `cdk destroy` when you finish testing. You are responsible for any AWS costs incurred. No warranty is implied in this example.
+Important: this application uses various AWS services and there are costs associated with these services after the Free Tier usage - please see the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. You are responsible for any AWS costs incurred. No warranty is implied in this example.
 
 ## Requirements
 
@@ -19,23 +19,6 @@ Important: this application uses various AWS services and there are costs associ
 ## Supported Regions
 
 PutRows is available in the Regions listed under Considerations and limitations on the [Setting up PutRows](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows-setting-up.html) page, including us-east-1, us-west-2 and eu-central-1. The stack takes its Region from your CLI configuration and does not check it, so deploy it only in a Region on that list. The pattern was tested in us-west-2.
-
-## How it works
-
-1. A producer puts JSON events on the stream, one JSON object per record. The table `streaming.events` has the columns `event_id` (string, required), `event_type` (string, required), `amount` (double) and `event_time` (timestamptz, required).
-2. The event source mapping invokes the function with up to 100 records, after waiting up to 5 seconds to fill the batch. Lambda also ends a batch at 6 MB ([Kinesis event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/with-kinesis.html)), so one PutRows request stays far below the 50 MiB [request payload quota](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-regions-quotas.html#s3-tables-putrows-quotas), even with records of 1 MiB.
-3. The function decodes each record and checks that it is a JSON object; a record that is not goes straight to the queue. It sends the producer's original text, with any line breaks between tokens replaced by spaces, so a record with line breaks cannot turn into several rows and PutRows gets the producer's numbers and keys unchanged. The function then sends the batch in one PutRows request to the table ARN. It bundles the AWS SDK for JavaScript v3 from `package.json`, because the SDK in the Lambda runtime may not include this new API yet.
-4. PutRows validates every row and rejects the whole request with HTTP 400 if one row does not match the schema (`SchemaValidationException`) or the request is malformed (`ValidationException`, `BadRequestException`). The docs say not to resend such a request unchanged, so the function treats every 400 as a row error: it splits the batch in halves until each failing row is alone, writes the valid parts, and sends each failing row to the queue with the error, the partition key and the sequence number.
-5. Throttling, server errors, access denied and conflict errors are not row errors. The SDK retries 429, 500 and 503 errors first. If the error remains, the function reports the first record that is not yet written or queued as a batch item failure, so Lambda retries from that record (up to 5 times, for records younger than 1 hour). After that Lambda discards the records and the on-failure destination puts the batch metadata (shard ID and sequence numbers, not the records) on the same queue.
-6. S3 Tables commit the accepted rows as a new snapshot. The [PutRows overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows.html) says the rows are queryable typically within a minute. Snapshot management is on because PutRows supports metadata files up to 45 MB.
-
-## Important Notes
-
-* PutRows is at-least-once and does not deduplicate retried requests ([Errors and retries](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows-monitoring.html#s3-tables-putrows-errors-retries)). A retry after an accepted request writes the rows again, so give each event a unique `event_id` and deduplicate on it at query time. A retried batch can also queue an invalid row twice.
-* Two managed paths also load a stream into S3 Tables. Amazon Data Firehose needs a Firehose stream and the [integration with AWS analytics services](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-integrating-firehose.html). Kinesis Data Streams [streaming tables](https://docs.aws.amazon.com/streams/latest/dev/data-delivery-st-about.html) need an on-demand stream, a schema in AWS Glue Schema Registry and an S3 dead-letter bucket that gets record identifiers, not records; they create a new table and deliver every 5 to 15 minutes. This pattern uses PutRows, which writes to any Iceberg table that has a schema, makes rows queryable within about a minute, works with a provisioned stream and keeps each rejected record in the queue.
-* Column names are matched exactly, including case, and PutRows rejects a row with a field that is not a column of the table. AWS CloudFormation can change the table's `IcebergMetadata` only by replacing the table, so to change the schema of a table with data, follow the [schema change steps](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows-monitoring.html#s3-tables-putrows-schema-changes-best-practices) with an Iceberg engine.
-* PutRows has no AWS Identity and Access Management (IAM) action of its own. A role that calls it needs `s3tables:PutTableData`, `s3tables:GetTableData`, `s3tables:GetTableMetadataLocation` and `s3tables:UpdateTableMetadataLocation` on the table ARN.
-* The pattern does not set up Amazon Athena or the integration with AWS analytics services. Testing reads the commit from the table metadata and, optionally, the rows through the S3 Tables Iceberg REST endpoint with DuckDB.
 
 ## Deployment Instructions
 
@@ -57,6 +40,24 @@ PutRows is available in the Regions listed under Considerations and limitations 
     ```
 
 4. Note the stack outputs: `StreamName`, `TableBucketArn`, `NamespaceName`, `TableName`, `TableArn`, `QuarantineQueueUrl` and `WriterLogGroupName`.
+
+## How it works
+
+1. A producer puts JSON events on the stream, one JSON object per record. The table `streaming.events` has the columns `event_id` (string, required), `event_type` (string, required), `amount` (double) and `event_time` (timestamptz, required).
+2. The event source mapping invokes the function with up to 100 records, after waiting up to 5 seconds to fill the batch. Lambda also ends a batch at 6 MB ([Kinesis event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/with-kinesis.html)), so one PutRows request stays far below the 50 MiB [request payload quota](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-regions-quotas.html#s3-tables-putrows-quotas), even with records of 1 MiB.
+3. The function decodes each record and checks that it is a JSON object; a record that is not goes straight to the queue. It sends the producer's original text, with any line breaks between tokens replaced by spaces, so a record with line breaks cannot turn into several rows and PutRows gets the producer's numbers and keys unchanged. The function then sends the batch in one PutRows request to the table ARN. It bundles the AWS SDK for JavaScript v3 from `package.json`, because the SDK in the Lambda runtime may not include this new API yet.
+4. PutRows validates every row and rejects the whole request with HTTP 400 if one row does not match the schema (`SchemaValidationException`) or the request is malformed (`ValidationException`, `BadRequestException`). The docs say not to resend such a request unchanged, so the function treats every 400 as a row error: it splits the batch in halves until each failing row is alone, writes the valid parts, and sends each failing row to the queue with the error, the partition key and the sequence number.
+5. Throttling, server errors, access denied and conflict errors are not row errors. The SDK retries 429, 500 and 503 errors first. If the error remains, the function reports the first record that is not yet written or queued as a batch item failure, so Lambda retries from that record (up to 5 times, for records younger than 1 hour). After that Lambda discards the records and the on-failure destination puts the batch metadata (shard ID and sequence numbers, not the records) on the same queue.
+6. S3 Tables commit the accepted rows as a new snapshot. The [PutRows overview](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows.html) says the rows are queryable typically within a minute. Snapshot management is on because PutRows supports metadata files up to 45 MB.
+
+## Important Notes
+
+* The Amazon Kinesis Data Streams shard bills for every hour the stack exists, so run `cdk destroy` when you finish testing.
+* PutRows is at-least-once and does not deduplicate retried requests ([Errors and retries](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows-monitoring.html#s3-tables-putrows-errors-retries)). A retry after an accepted request writes the rows again, so give each event a unique `event_id` and deduplicate on it at query time. A retried batch can also queue an invalid row twice.
+* Two managed paths also load a stream into S3 Tables. Amazon Data Firehose needs a Firehose stream and the [integration with AWS analytics services](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-integrating-firehose.html). Kinesis Data Streams [streaming tables](https://docs.aws.amazon.com/streams/latest/dev/data-delivery-st-about.html) need an on-demand stream, a schema in AWS Glue Schema Registry and an S3 dead-letter bucket that gets record identifiers, not records; they create a new table and deliver every 5 to 15 minutes. This pattern uses PutRows, which writes to any Iceberg table that has a schema, makes rows queryable within about a minute, works with a provisioned stream and keeps each rejected record in the queue.
+* Column names are matched exactly, including case, and PutRows rejects a row with a field that is not a column of the table. AWS CloudFormation can change the table's `IcebergMetadata` only by replacing the table, so to change the schema of a table with data, follow the [schema change steps](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-putrows-monitoring.html#s3-tables-putrows-schema-changes-best-practices) with an Iceberg engine.
+* PutRows has no AWS Identity and Access Management (IAM) action of its own. A role that calls it needs `s3tables:PutTableData`, `s3tables:GetTableData`, `s3tables:GetTableMetadataLocation` and `s3tables:UpdateTableMetadataLocation` on the table ARN.
+* The pattern does not set up Amazon Athena or the integration with AWS analytics services. Testing reads the commit from the table metadata and, optionally, the rows through the S3 Tables Iceberg REST endpoint with DuckDB.
 
 ## Testing
 
