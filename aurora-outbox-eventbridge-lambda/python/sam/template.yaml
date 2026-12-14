@@ -42,6 +42,13 @@ Parameters:
     Type: String
     Default: rate(1 minute)
     Description: How often Amazon EventBridge Scheduler runs the outbox relay.
+  RelayScheduleState:
+    Type: String
+    Default: ENABLED
+    AllowedValues:
+      - ENABLED
+      - DISABLED
+    Description: Set to DISABLED to stop the relay schedule, so the Aurora cluster can auto-pause.
   LogRetentionInDays:
     Type: Number
     Default: 7
@@ -55,6 +62,10 @@ Resources:
   # ---------------------------------------------------------------------------
   AuroraCluster:
     Type: AWS::RDS::DBCluster
+    # Delete rather than the default Snapshot, so deleting the stack leaves no
+    # final snapshot behind that keeps billing for storage.
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
     Properties:
       Engine: aurora-postgresql
       EngineMode: provisioned
@@ -125,6 +136,9 @@ Resources:
       - SchemaFunctionLogGroup
     Properties:
       ServiceToken: !GetAtt SchemaFunction.Arn
+      # Fail the deploy after 5 minutes instead of the default hour if the
+      # function never responds.
+      ServiceTimeout: 300
 
   # ---------------------------------------------------------------------------
   # The writer. Inserts the order row and the outbox row inside a single
@@ -180,6 +194,7 @@ Resources:
             # Named after the stack so two deployments can coexist in one Region.
             Name: !Sub '${AWS::StackName}-outbox-relay'
             ScheduleExpression: !Ref RelayRate
+            State: !Ref RelayScheduleState
             Description: Polls the outbox table for unsent rows.
       Policies:
         - AWSSecretsManagerGetSecretValuePolicy:
@@ -235,8 +250,7 @@ Resources:
               MaximumRetryAttempts: 4
               MaximumEventAgeInSeconds: 3600
             DeadLetterConfig:
-              Type: SQS
-              QueueLogicalId: InventoryDlq
+              Arn: !GetAtt InventoryDlq.Arn
       Policies:
         - AWSSecretsManagerGetSecretValuePolicy:
             SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
@@ -285,8 +299,7 @@ Resources:
               MaximumRetryAttempts: 4
               MaximumEventAgeInSeconds: 3600
             DeadLetterConfig:
-              Type: SQS
-              QueueLogicalId: NotificationDlq
+              Arn: !GetAtt NotificationDlq.Arn
       Policies:
         - AWSSecretsManagerGetSecretValuePolicy:
             SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
@@ -333,8 +346,7 @@ Resources:
               MaximumRetryAttempts: 4
               MaximumEventAgeInSeconds: 3600
             DeadLetterConfig:
-              Type: SQS
-              QueueLogicalId: FulfillmentDlq
+              Arn: !GetAtt FulfillmentDlq.Arn
       Policies:
         - AWSSecretsManagerGetSecretValuePolicy:
             SecretArn: !GetAtt AuroraCluster.MasterUserSecret.SecretArn
@@ -348,6 +360,74 @@ Resources:
               Resource: !GetAtt AuroraCluster.DBClusterArn
         - SQSSendMessagePolicy:
             QueueName: !GetAtt FulfillmentDlq.QueueName
+
+  # ---------------------------------------------------------------------------
+  # One dead-letter queue per consumer. Each holds both kinds of failure: events
+  # its rule could not deliver, and invocations whose retries ran out. The queue
+  # policy lets only that consumer's rule send to it.
+  # ---------------------------------------------------------------------------
+  InventoryDlq:
+    Type: AWS::SQS::Queue
+
+  InventoryDlqPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref InventoryDlq
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt InventoryDlq.Arn
+            Condition:
+              ArnEquals:
+                # The rule SAM generates from the function's OrderPlaced event.
+                aws:SourceArn: !GetAtt InventoryFunctionOrderPlaced.Arn
+
+  NotificationDlq:
+    Type: AWS::SQS::Queue
+
+  NotificationDlqPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref NotificationDlq
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt NotificationDlq.Arn
+            Condition:
+              ArnEquals:
+                # The rule SAM generates from the function's OrderPlaced event.
+                aws:SourceArn: !GetAtt NotificationFunctionOrderPlaced.Arn
+
+  FulfillmentDlq:
+    Type: AWS::SQS::Queue
+
+  FulfillmentDlqPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref FulfillmentDlq
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt FulfillmentDlq.Arn
+            Condition:
+              ArnEquals:
+                # The rule SAM generates from the function's OrderPlaced event.
+                aws:SourceArn: !GetAtt FulfillmentFunctionOrderPlaced.Arn
 
   # ---------------------------------------------------------------------------
   # Log groups are declared so they are deleted with the stack rather than left

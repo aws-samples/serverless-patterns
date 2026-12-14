@@ -141,7 +141,15 @@ aws logs delete-log-group --log-group-name /aws/lambda/STACK_NAME-schema
 
 ### Cost note
 
-The relay schedule polls every minute, which keeps the cluster awake. `MinCapacity` is 0 so the cluster pauses after five minutes of inactivity, but that only happens once the schedule is disabled or the stack is deleted. Delete the stack when you finish testing.
+`MinCapacity` is 0, so Aurora Serverless v2 can pause after five minutes without connections and then bills for storage only. The relay schedule calls the database every minute, so the cluster never reaches those five idle minutes and does not auto-pause. While the stack exists with the schedule enabled, the cluster bills for ACU-hours around the clock, even when no orders arrive. See [Amazon Aurora pricing](https://aws.amazon.com/rds/aurora/pricing/) for the ACU-hour rate in your Region.
+
+To stop that, delete the stack when you finish testing. To keep the stack but let the cluster pause, turn the schedule off and invoke the relay by hand when you need it:
+
+```bash
+sam deploy --parameter-overrides RelayScheduleState=DISABLED
+```
+
+Deploy again with `RelayScheduleState=ENABLED` to turn it back on.
 
 ## Testing
 
@@ -257,10 +265,15 @@ The relay publishes this to the bus. The `event_id` is the outbox row id, which 
 ```
 
 ## Cleanup
- 
+
 1. Delete the stack
     ```bash
     sam delete --stack-name STACK_NAME
+    ```
+    The template sets `DeletionPolicy: Delete` on the Aurora cluster, so no final snapshot is kept.
+1. Deleting the stack can leave an empty `/aws/lambda/STACK_NAME-schema` log group behind, as described in [Logs](#logs). If it exists, delete it:
+    ```bash
+    aws logs delete-log-group --log-group-name /aws/lambda/STACK_NAME-schema
     ```
 1. Confirm the stack has been deleted
     ```bash
