@@ -1,6 +1,6 @@
 {
   "title": "Amazon EventBridge custom event bus cross-account sharing with AWS Resource Access Manager",
-  "description": "Share one Amazon EventBridge custom event bus across accounts with AWS RAM. A consumer account subscribes and delivers events to an AWS Lambda function.",
+  "description": "Share one Amazon EventBridge custom event bus across accounts with AWS Resource Access Manager (AWS RAM). A consumer account subscribes and delivers events to an AWS Lambda function.",
   "language": "Python",
   "level": "200",
   "framework": "AWS SAM",
@@ -46,7 +46,7 @@
   },
   "cleanup": {
     "text": [
-      "Delete the consumer stack first, then the owner stack: <code>sam delete</code> in each account."
+      "Delete the consumer stack first, then the owner stack: <code>sam delete --stack-name <stack_name> --profile <profile_value></code> in each account."
     ]
   },
   "authors": [
