@@ -1,0 +1,64 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: AWS Lambda with Strands Agents SDK (TypeScript) and Amazon Bedrock
+
+Parameters:
+  ModelId:
+    Type: String
+    Default: us.anthropic.claude-sonnet-4-6
+    Description: >-
+      Amazon Bedrock cross-Region inference profile ID. Use the eu. or apac. prefix
+      outside the US. The function can only invoke models through this profile.
+
+Resources:
+  StrandsAgentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-strands-agent
+      Description: Strands Agents SDK agent (TypeScript) on AWS Lambda with Amazon Bedrock
+      CodeUri: ./
+      Handler: handler.handler
+      Runtime: nodejs26.x
+      Architectures: [arm64]
+      MemorySize: 1024
+      Timeout: 120
+      Environment:
+        Variables:
+          MODEL_ID: !Ref ModelId
+      Policies:
+        - Statement:
+            # The inference profile in this stack's Region, which is where the agent calls Bedrock
+            - Sid: InvokeInferenceProfile
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
+              Resource: !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${ModelId}
+            # The foundation model in whichever Region the profile routes to, but only
+            # when the request comes through the profile above, never directly
+            - Sid: InvokeModelThroughProfileOnly
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
+              Resource: !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/*
+              Condition:
+                StringEquals:
+                  bedrock:InferenceProfileArn: !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${ModelId}
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Platform: node
+        OutExtension:
+          - .js=.mjs
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+        EntryPoints:
+          - src/handler.ts
+
+Outputs:
+  FunctionName:
+    Description: Name of the agent function
+    Value: !Ref StrandsAgentFunction
