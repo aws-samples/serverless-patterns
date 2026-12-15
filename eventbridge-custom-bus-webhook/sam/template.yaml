@@ -1,0 +1,168 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Amazon EventBridge new Custom event bus with a webhook event source that verifies HMAC-signed requests,
+  drops exact repeats, and delivers the events to Amazon SQS through a Subscriber.
+  (uksb-1tthgi812)(tag:eventbridge-custom-bus-webhook-sam)
+
+Resources:
+  # The new Custom event bus. Names are derived from the stack name so that you can deploy the pattern more than once.
+  EventBus:
+    Type: AWS::EventsV2::EventBus
+    Properties:
+      Name: !Sub '${AWS::StackName}-bus'
+      StorageConfiguration:
+        RetentionPeriodInDays: 1
+      # For production workloads, encrypt retained events with a customer managed AWS KMS key
+      # so that you control key rotation and access. Use the key ARN for accurate drift detection:
+      # EncryptionConfiguration:
+      #   KmsKeyIdentifier: arn:aws:kms:REGION:ACCOUNT_ID:key/KEY_ID
+
+  # Both queues use server-side encryption with SQS managed keys (SSE-SQS). For production
+  # workloads, use KmsMasterKeyId with a customer managed AWS KMS key instead, and allow the
+  # delivery role kms:GenerateDataKey and kms:Decrypt on that key.
+  TargetQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+
+  # EventBridge assumes this role to publish the accepted webhook requests to the bus and to read the
+  # signing secret that it created in AWS Secrets Manager.
+  WebhookRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sts:AssumeRole
+            # Prevents other accounts' resources (confused deputy) and any event source other than the
+            # one in this template from using this role.
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-sourcev2/webhook/${AWS::StackName}-carrier/*'
+      Policies:
+        - PolicyName: PublishWebhookEvents
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: events:PutWebhookEvents
+                Resource: !Ref EventBus
+              # EventBridge names the secret events-webhook!<id>. The secret does not exist until the
+              # event source is created, and the event source needs this role first, so the policy
+              # matches the naming prefix instead of one secret ARN.
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub 'arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:events-webhook!*'
+              # For production workloads, if you set KmsKeyIdentifier on the event source to encrypt the
+              # secret with a customer managed AWS KMS key, also allow kms:Decrypt on that key.
+
+  # The webhook event source. EventBridge hosts the HTTPS endpoint and creates a secret in AWS Secrets Manager.
+  # Retrieve the URL with describe-event-source. The URL is sensitive, so the template does not output it.
+  WebhookEventSource:
+    Type: AWS::EventsV2::EventSource
+    Properties:
+      Name: !Sub '${AWS::StackName}-carrier'
+      EventBusArn: !Ref EventBus
+      Configuration:
+        WebhookEventsConfiguration:
+          AuthConfiguration:
+            # The sender signs the request body with the shared secret and sends the HEX-encoded
+            # SHA-256 HMAC in the X-Signature header. Because no SecretValue is set, EventBridge generates the secret.
+            HmacAuthConfiguration:
+              Algorithm: SHA256
+              Encoding: HEX
+              SignatureHttpHeader: X-Signature
+              SignedMessageComposition: BODY
+          RoleArn: !GetAtt WebhookRole.Arn
+          # Copied into the event's Metadata under the lowercase header name. The deduplication hash
+          # covers the copied headers, so list only headers that keep their value when the sender retries.
+          MetadataHttpHeaders:
+            - X-Carrier-Request-Id
+          # Drops a repeat of the same body (and listed headers) within 5 minutes. The sender still gets HTTP 200.
+          DeduplicationConfiguration:
+            DeduplicationType: CONTENT_BASED
+
+  # EventBridge assumes this role to deliver to the queues.
+  DeliveryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sts:AssumeRole
+            # Prevents other accounts' resources (confused deputy) and anything other than
+            # a Subscriber in this account and Region from using this role.
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:subscriber/*'
+      Policies:
+        - PolicyName: DeliverToQueues
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # The role needs SendMessage on the dead-letter queue as well as on the target.
+              # Without it, a failed delivery cannot be recorded in the dead-letter queue.
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource:
+                  - !GetAtt TargetQueue.Arn
+                  - !GetAtt DeadLetterQueue.Arn
+
+  Subscriber:
+    Type: AWS::EventsV2::Subscriber
+    Properties:
+      Name: !Sub '${AWS::StackName}-subscriber'
+      EventBusArn: !Ref EventBus
+      FilterConfiguration:
+        Filters:
+          # A webhook event carries the request body as the event Data, and sets no aws:Source or
+          # aws:DetailType, so filter on the payload. Scope DATA matches the body's own fields.
+          - Scope: DATA
+            Pattern: '{"trackingId":[{"exists":true}]}'
+      # WITH_METADATA delivers the body together with the copied headers (Metadata) and
+      # the fields that EventBridge sets (SystemMetadata).
+      Transformer:
+        Type: WITH_METADATA
+      InvokeConfiguration:
+        TargetArn: !GetAtt TargetQueue.Arn
+        RoleArn: !GetAtt DeliveryRole.Arn
+      RetryPolicy:
+        # Short values so that a failed delivery reaches the dead-letter queue within about a minute.
+        # The event is attempted once plus MaxRetryAttempts times. For production workloads, choose
+        # values for the outage that the target must survive (the maximums are 185 attempts and 86,400 seconds).
+        MaxRetryAttempts: 2
+        MaxEventAgeInSeconds: 60
+      OnFailureConfiguration:
+        Arn: !GetAtt DeadLetterQueue.Arn
+      # For production workloads, turn on Subscriber logs with LogConfiguration and a CloudWatch Logs delivery,
+      # and add Amazon CloudWatch alarms with an Amazon SNS topic as the alarm action.
+
+Outputs:
+  EventBusArn:
+    Description: ARN of the new Custom event bus
+    Value: !Ref EventBus
+  WebhookEventSourceArn:
+    Description: ARN of the webhook event source. Run describe-event-source on it to get the webhook URL and the secret ARN.
+    Value: !GetAtt WebhookEventSource.EventSourceArn
+  TargetQueueUrl:
+    Description: URL of the queue that receives the webhook events
+    Value: !Ref TargetQueue
+  DeadLetterQueueUrl:
+    Description: URL of the dead-letter queue
+    Value: !Ref DeadLetterQueue
