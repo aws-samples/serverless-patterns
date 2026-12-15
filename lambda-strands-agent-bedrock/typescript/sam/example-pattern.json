@@ -1,0 +1,66 @@
+{
+  "title": "AWS Lambda with Strands Agents SDK and Amazon Bedrock",
+  "description": "Run a Strands Agents SDK agent written in TypeScript on AWS Lambda, with Amazon Bedrock as the model provider and custom tools.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern deploys an AWS Lambda function that runs an agent built with the Strands Agents SDK for TypeScript. The agent uses Amazon Bedrock as its model provider and two custom tools, written as TypeScript functions with Zod schemas, that the model calls when it needs them.",
+      "A client invokes the function with a prompt. The function creates a new agent for each invocation, so conversation history never carries over between callers, runs the agent loop and returns the final answer.",
+      "This pattern deploys one AWS Lambda function. Its role can only invoke Amazon Bedrock models through the inference profile you choose at deploy time."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Strands Agents SDK",
+        "link": "https://strandsagents.com/"
+      },
+      {
+        "text": "Strands Agents TypeScript quickstart",
+        "link": "https://strandsagents.com/latest/documentation/docs/user-guide/quickstart/typescript/"
+      },
+      {
+        "text": "Amazon Bedrock model access",
+        "link": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html"
+      },
+      {
+        "text": "Building Lambda functions with TypeScript",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/lambda-typescript.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "npm install",
+      "npm run build",
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>sam delete</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Asif Hamza",
+      "bio": "Solutions Architect at AWS",
+      "linkedin": "asifhamza",
+      "github": "AsifHamza",
+      "builderid": "asifh"
+    }
+  ]
+}
