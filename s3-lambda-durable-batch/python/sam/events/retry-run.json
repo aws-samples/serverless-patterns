@@ -1,0 +1,8 @@
+{
+  "run_id": "run-002",
+  "retry_of": "run-001",
+  "input_prefix": "input/",
+  "max_files_per_partition": 50,
+  "max_bytes_per_partition": 536870912,
+  "max_concurrency": 5
+}

@@ -1,0 +1,85 @@
+{
+  "title": "Amazon S3 batch processing with AWS Lambda durable functions",
+  "description": "Process thousands of Amazon S3 objects in partitions with an AWS Lambda durable function, write a per-file manifest, and retry only the files that failed.",
+  "language": "Python",
+  "level": "300",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern processes a large set of Amazon S3 objects in one run. A durable orchestrator function packs the files into partitions and uses a map operation to call a worker function once per partition, each with its own memory and time limit. A MaxFileBytes stack parameter caps input file size.",
+      "The worker streams each file, so memory does not grow with file size, and stores the output's SHA-256 in its metadata. It skips finished outputs and quarantines bad records. If a worker fails, the orchestrator waits and invokes it once more, then records the partition as failed and carries on.",
+      "The orchestrator then writes a manifest to the bucket with the status of every file. A retry run reads that manifest and processes only the files that failed.",
+      "This pattern deploys one Amazon S3 bucket and two AWS Lambda functions."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "AWS Lambda durable functions",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html"
+      },
+      {
+        "text": "AWS Durable Execution SDK for Python",
+        "link": "https://github.com/aws/aws-durable-execution-sdk-python"
+      },
+      {
+        "text": "Map operations in the AWS Durable Execution SDK",
+        "link": "https://docs.aws.amazon.com/durable-execution/sdk-reference/operations/map/"
+      },
+      {
+        "text": "Invoke operations in the AWS Durable Execution SDK",
+        "link": "https://docs.aws.amazon.com/durable-execution/sdk-reference/operations/invoke/"
+      },
+      {
+        "text": "Security and permissions for Lambda durable functions",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-security.html"
+      },
+      {
+        "text": "Encrypting AWS Lambda durable execution data",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-encryption.html"
+      },
+      {
+        "text": "Lambda quotas",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html"
+      },
+      {
+        "text": "Testing durable functions",
+        "link": "https://docs.aws.amazon.com/durable-execution/testing/"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "sam build",
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Stop any running durable executions and empty the bucket first, as the README describes. Then delete the stack: <code>sam delete</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Sean Rinn",
+      "image": "",
+      "bio": "Senior DevEx Engineer",
+      "linkedin": "",
+      "twitter": "",
+      "github": "",
+      "bluesky": "",
+      "builderid": ""
+    }
+  ]
+}

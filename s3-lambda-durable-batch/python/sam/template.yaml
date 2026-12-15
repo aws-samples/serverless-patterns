@@ -1,0 +1,231 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Serverless pattern - Amazon S3 batch processing with AWS Lambda durable
+  functions. A durable orchestrator plans partitions, fans out to a worker
+  function with map, and writes a manifest to the same bucket.
+
+Parameters:
+  InputPrefix:
+    Type: String
+    Default: input/
+    AllowedPattern: '^(?!runs/)[A-Za-z0-9._-][A-Za-z0-9._/-]*/$'
+    ConstraintDescription: >
+      Must not be empty, must end with a slash, must not start with a slash or
+      with runs/, and can use only letters, digits, dots, underscores, hyphens
+      and slashes. For example: input/ or data/2026/.
+    Description: >
+      Prefix that holds the files to process, ending with a slash. The functions
+      can read only objects under this prefix. An empty prefix is not allowed,
+      because it would let them read the whole bucket, including runs/. The
+      input_prefix in a start event must begin with it.
+  MaxFileBytes:
+    Type: Number
+    Default: 2147483648
+    MinValue: 1
+    Description: >
+      The largest input file, in bytes, that the stack processes. Larger files are
+      listed as oversize. A start event can lower this with max_file_bytes but
+      cannot raise it. The output of one file must fit in the worker's 10,240 MB of /tmp.
+  WorkerMemorySize:
+    Type: Number
+    Default: 3008
+    MinValue: 512
+    MaxValue: 10240
+    Description: >
+      Worker memory in MB. The worker streams each file, so memory does not limit
+      the file size. It sets CPU speed, which sets how fast a file is processed.
+      New accounts can be limited to 3,008 MB, and a larger value fails at deploy.
+
+Globals:
+  Function:
+    Runtime: python3.14
+    Architectures:
+      - arm64
+    CodeUri: src/
+
+Resources:
+  # One bucket holds the input files and everything a run writes under runs/.
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireRuns
+            Status: Enabled
+            Prefix: runs/
+            ExpirationInDays: 30
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
+  # Deny any request that does not use TLS 1.2 or later.
+  DataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt DataBucket.Arn
+              - !Sub "${DataBucket.Arn}/*"
+            Condition:
+              Bool:
+                # A boolean, not the string "false": the CFN Guard rule
+                # S3_BUCKET_SSL_REQUESTS_ONLY compares it with a boolean.
+                aws:SecureTransport: false
+          - Sid: DenyOldTlsVersions
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt DataBucket.Arn
+              - !Sub "${DataBucket.Arn}/*"
+            Condition:
+              NumericLessThan:
+                s3:TlsVersion: "1.2"
+
+  # Explicit log groups, so retention is set and the groups go with the stack.
+  OrchestratorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-orchestrator"
+      RetentionInDays: 14
+
+  WorkerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-worker"
+      RetentionInDays: 14
+
+  # Plain (non-durable) function. Each partition runs in its own invocation,
+  # with its own memory and time limit.
+  WorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-worker"
+      Description: Processes one partition of files
+      Handler: worker.lambda_handler
+      Timeout: 900
+      MemorySize: !Ref WorkerMemorySize
+      # One output is built in /tmp before it is uploaded, so it must fit here.
+      EphemeralStorage:
+        Size: 10240
+      AutoPublishAlias: live
+      LoggingConfig:
+        LogGroup: !Ref WorkerLogGroup
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref DataBucket
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: ReadInputsPlansAndOutputs
+              Effect: Allow
+              Action: s3:GetObject
+              Resource:
+                - !Sub "${DataBucket.Arn}/${InputPrefix}*"
+                - !Sub "${DataBucket.Arn}/runs/*/plan/*"
+                - !Sub "${DataBucket.Arn}/runs/*/output/*"
+            # s3:PutObject also covers starting, uploading to and completing a
+            # multipart upload. Aborting one (boto3 does it on failure) is separate.
+            - Sid: WriteOutputsQuarantineAndParts
+              Effect: Allow
+              Action: s3:PutObject
+              Resource:
+                - !Sub "${DataBucket.Arn}/runs/*/output/*"
+                - !Sub "${DataBucket.Arn}/runs/*/quarantine/*"
+                - !Sub "${DataBucket.Arn}/runs/*/parts/*"
+            - Sid: AbortOutputUploads
+              Effect: Allow
+              Action: s3:AbortMultipartUpload
+              Resource: !Sub "${DataBucket.Arn}/runs/*/output/*"
+
+  # Durable orchestrator. SAM attaches the AWS managed policy
+  # AWSLambdaBasicDurableExecutionRolePolicy because DurableConfig is set and no
+  # Role is given. The policies below add only S3 and the worker invoke.
+  OrchestratorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-orchestrator"
+      Description: Durable function that plans, fans out and writes the manifest
+      Handler: orchestrator.lambda_handler
+      Timeout: 900
+      # New accounts can be limited to 3,008 MB of function memory.
+      MemorySize: 3008
+      AutoPublishAlias: live
+      DurableConfig:
+        ExecutionTimeout: 86400
+        RetentionPeriodInDays: 7
+      LoggingConfig:
+        LogGroup: !Ref OrchestratorLogGroup
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref DataBucket
+          WORKER_FUNCTION_ARN: !Ref WorkerFunction.Alias
+          ALLOWED_INPUT_PREFIX: !Ref InputPrefix
+          MAX_FILE_BYTES: !Ref MaxFileBytes
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            # Listing runs/ lets the function tell a missing object from a denied one.
+            - Sid: ListInputAndRunsPrefixes
+              Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt DataBucket.Arn
+              Condition:
+                StringLike:
+                  s3:prefix:
+                    - !Sub "${InputPrefix}*"
+                    - "runs/*"
+            - Sid: ReadPlansPartsAndManifests
+              Effect: Allow
+              Action: s3:GetObject
+              Resource:
+                - !Sub "${DataBucket.Arn}/runs/*/plan/*"
+                - !Sub "${DataBucket.Arn}/runs/*/parts/*"
+                - !Sub "${DataBucket.Arn}/runs/*/manifest.json"
+            - Sid: WritePlansAndManifests
+              Effect: Allow
+              Action: s3:PutObject
+              Resource:
+                - !Sub "${DataBucket.Arn}/runs/*/plan/*"
+                - !Sub "${DataBucket.Arn}/runs/*/manifest.json"
+            - Sid: InvokeWorker
+              Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Ref WorkerFunction.Alias
+
+Outputs:
+  BucketName:
+    Description: Bucket for input files and run output
+    Value: !Ref DataBucket
+  OrchestratorFunctionName:
+    Description: Name of the durable orchestrator function
+    Value: !Ref OrchestratorFunction
+  OrchestratorAliasArn:
+    Description: Qualified ARN to invoke. Durable functions need a version or alias
+    Value: !Ref OrchestratorFunction.Alias
+  WorkerFunctionName:
+    Description: Name of the worker function
+    Value: !Ref WorkerFunction

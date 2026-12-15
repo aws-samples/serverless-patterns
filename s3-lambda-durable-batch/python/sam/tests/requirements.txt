@@ -1,0 +1,4 @@
+pytest>=8
+moto[s3]>=5
+boto3>=1.44.5
+aws-durable-execution-sdk-python-testing>=1.5,<2

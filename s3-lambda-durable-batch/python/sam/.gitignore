@@ -1,0 +1,13 @@
+# SAM build output
+.aws-sam/
+samconfig.toml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Local test output
+*.log
+.DS_Store
