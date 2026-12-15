@@ -1,6 +1,6 @@
 {
   "title": "Amazon S3 to AWS Lambda to Amazon Translate",
-  "description": "Trigger a Lambda function from S3 object created to start an Amazon Translate task.",
+  "description": "Trigger a Lambda function from S3 object created to start an Amazon Translate task that processes the file.",
   "language": "Python",
   "level": "200",
   "framework": "AWS CDK",

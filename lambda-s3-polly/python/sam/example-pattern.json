@@ -1,6 +1,6 @@
 {
   "title": "Amazon S3 to AWS Lambda to Amazon Polly",
-  "description": "Convert text to speech when uploading a file into S3",
+  "description": "Convert text to speech by processing a file uploaded into S3",
   "language": "Python",
   "level": "200",
   "framework": "AWS SAM",

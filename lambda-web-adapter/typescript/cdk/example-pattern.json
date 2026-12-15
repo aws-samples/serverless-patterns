@@ -1,6 +1,6 @@
 {
   "title": "AWS Lambda Web Adapter with Function URL",
-  "description": "Create a Lambda function that contains a NodeJS application and it is invoked by a Function URL",
+  "description": "Create a Lambda function that contains a Node.js web application and it is invoked by a Function URL",
   "language": "TypeScript",
   "level": "200",
   "framework": "AWS CDK",

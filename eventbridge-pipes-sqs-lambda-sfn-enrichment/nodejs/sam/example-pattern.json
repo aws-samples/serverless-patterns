@@ -1,6 +1,6 @@
 {
   "title": "Amazon SQS to AWS Lambda with AWS Step Functions enrichment",
-  "description": "SQS to Lambda with Step functions enrichment using EventBridge Pipes",
+  "description": "SQS to Lambda with Step functions enrichment using EventBridge Pipes for background jobs",
   "language": "Node.js",
   "level": "200",
   "framework": "AWS SAM",

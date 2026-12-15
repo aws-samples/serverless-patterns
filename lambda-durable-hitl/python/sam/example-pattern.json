@@ -1,6 +1,6 @@
 {
   "title": "AWS Lambda durable functions with human-in-the-Loop",
-  "description": "Demonstrates Lambda durable functions with human approval workflow using Python, DynamoDB, and SNS",
+  "description": "Demonstrates a durable workflow with human approval using Lambda durable functions, Python, DynamoDB, and SNS",
   "language": "Python",
   "level": "300",
   "framework": "AWS SAM",

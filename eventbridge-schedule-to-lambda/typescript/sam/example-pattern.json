@@ -1,6 +1,6 @@
 {
   "title": "Amazon EventBridge Scheduler to AWS Lambda every 5 minutes",
-  "description": "Simple pattern that triggers a Lambda function every 5 minutes using Amazon EventBridge Scheduler",
+  "description": "Simple pattern that triggers a Lambda function every 5 minutes for scheduled tasks using Amazon EventBridge Scheduler",
   "language": "TypeScript",
   "level": "300",
   "framework": "AWS SAM",

@@ -1,6 +1,6 @@
 {
   "title": "Amazon S3 to Amazon EventBridge to AWS Lambda",
-  "description": "Creates an S3 bucket that publishes events to EventBridge that are routed to Lambda.",
+  "description": "Creates an S3 bucket that publishes events to EventBridge that are routed to Lambda in an event-driven application.",
   "language": "TypeScript",
   "level": "200",
   "framework": "AWS CDK",
