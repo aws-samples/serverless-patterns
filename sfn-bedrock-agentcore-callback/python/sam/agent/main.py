@@ -5,6 +5,7 @@ import os
 import boto3
 from bedrock_agentcore import BedrockAgentCoreApp
 from strands import Agent
+from strands.models import BedrockModel
 
 # Replace with a model or inference profile that you can use in your Region.
 MODEL_ID = os.environ.get("MODEL_ID", "global.anthropic.claude-haiku-4-5-20251001-v1:0")
@@ -23,7 +24,10 @@ _background_tasks: set = set()
 def run_agent(prompt):
     # A new Agent for each invocation, so that invocations that share a
     # runtime session do not share conversation history.
-    return Agent(model=MODEL_ID)(prompt)
+    # max_tokens caps the output. Without it, the model maximum applies, and each call
+    # reserves that much output capacity against your tokens-per-minute quota.
+    model = BedrockModel(model_id=MODEL_ID, max_tokens=4096)
+    return Agent(model=model, callback_handler=None)(prompt)
 
 
 @app.async_task
@@ -41,7 +45,8 @@ async def run_and_callback(prompt, task_token):
 
         # The result goes to Step Functions through SendTaskSuccess.
         # "output" must be a JSON string of 256 KB or less.
-        output = json.dumps({"result": result.message})
+        # to_dict() base64-encodes binary values, so the message is always JSON-safe.
+        output = json.dumps({"result": result.to_dict()["message"]})
         await asyncio.to_thread(
             lambda: sfn.send_task_success(taskToken=task_token, output=output)
         )
@@ -66,7 +71,7 @@ async def invoke(payload):
     # Request Response: run the agent and return its answer in the response.
     if not task_token:
         result = await asyncio.to_thread(run_agent, prompt)
-        return {"result": result.message}
+        return {"result": result.to_dict()["message"]}
 
     # Callback: start the work in the background and return immediately.
     # The result reaches Step Functions later through SendTaskSuccess.

@@ -39,6 +39,7 @@
   },
   "deploy": {
     "text": [
+      "aws s3 mb s3://BUCKET_NAME",
       "./build.sh BUCKET_NAME",
       "sam deploy --guided"
     ]
@@ -50,7 +51,7 @@
   },
   "cleanup": {
     "text": [
-      "Delete the stack: <code>sam delete</code>. Then delete the agent code bucket."
+      "Delete the stack: <code>sam delete</code>. Then delete the agent log group that AgentCore creates outside the stack, and empty and delete the agent code bucket."
     ]
   },
   "authors": [
