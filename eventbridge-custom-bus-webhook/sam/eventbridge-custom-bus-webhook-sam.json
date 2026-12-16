@@ -1,0 +1,92 @@
+{
+  "title": "Amazon EventBridge Custom Event Bus webhooks to Amazon SQS",
+  "description": "Receive HMAC-signed webhook requests on an HTTPS URL that Amazon EventBridge hosts, drop exact repeats, and deliver the events from a Custom Event Bus to Amazon SQS.",
+  "language": "Integration",
+  "level": "200",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern deploys an Amazon EventBridge Custom Event Bus with a webhook event source. A sender, such as a shipping carrier, signs a JSON body with a shared secret and posts it to an HTTPS URL that EventBridge hosts, so you run no server. EventBridge verifies the HMAC signature against a secret that it creates in AWS Secrets Manager, drops a request that repeats an earlier one within 5 minutes, and publishes the accepted body to the bus.",
+      "A Subscriber filters the events on their payload and delivers each one, with the copied request header as metadata, to an Amazon SQS queue. A second queue receives a failure record for any event that cannot be delivered after the first attempt and two retries.",
+      "This pattern deploys one event bus, one webhook event source, one Subscriber, two Amazon SQS queues, and two AWS Identity and Access Management (IAM) roles."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml",
+      "patternPath": "eventbridge-custom-bus-webhook/sam"
+    }
+  },
+  "services": {
+    "from": {
+      "serviceName": "Amazon EventBridge",
+      "serviceURL": "/eventbridge/"
+    },
+    "to": {
+      "serviceName": "Amazon SQS",
+      "serviceURL": "/sqs/"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Webhook Events for a Custom Event Bus",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-webhook-sources.html"
+      },
+      {
+        "text": "Securing a webhook event source",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-webhook-auth.html"
+      },
+      {
+        "text": "What is the EventBridge Custom Event Bus?",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-what-is.html"
+      },
+      {
+        "text": "Creating Custom Event Bus resources with AWS CloudFormation",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-cloudformation.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>git clone https://github.com/aws-samples/serverless-patterns</code>",
+      "<code>cd serverless-patterns/eventbridge-custom-bus-webhook/sam</code>",
+      "<code>sam deploy --guided</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "Read the webhook URL and the signing secret, sign a JSON body with <code>openssl</code>, and post it with <code>curl</code>. The call returns HTTP 200, and the event arrives in the target queue with the copied header in its metadata.",
+      "Post the same request again. The call returns HTTP 200 and no second message arrives. Post it with a different <code>X-Carrier-Request-Id</code> and the event is published.",
+      "A wrong or missing signature returns HTTP 403, and a body that is not JSON returns HTTP 400.",
+      "See the GitHub repo for the full commands."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>sam delete --stack-name \"$STACK_NAME\"</code>"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Surya Sai D",
+      "bio": "Surya Sai D is a Technical Account Manager at Amazon Web Services. His expertise lies with Serverless and Event Driven Architectures. Surya has been an active contributor to the Serverless community with his blogs and speaking sessions.",
+      "image": "https://github.com/dsiz.png",
+      "linkedin": "surya-sai-d-64920416a",
+      "github": "dsiz"
+    }
+  ],
+  "patternArch": {
+    "icon1": { "x": 12, "y": 50, "service": "eventbridge", "label": "Webhook" },
+    "icon2": { "x": 37, "y": 50, "service": "eventbridge", "label": "Custom bus" },
+    "icon3": { "x": 62, "y": 50, "service": "eventbridge", "label": "Subscriber" },
+    "icon4": { "x": 88, "y": 30, "service": "sqs", "label": "Target" },
+    "icon5": { "x": 88, "y": 70, "service": "sqs", "label": "DLQ" },
+    "line1": { "from": "icon1", "to": "icon2" },
+    "line2": { "from": "icon2", "to": "icon3" },
+    "line3": { "from": "icon3", "to": "icon4" },
+    "line4": { "from": "icon3", "to": "icon5" }
+  },
+  "patternType": "Serverless"
+}
