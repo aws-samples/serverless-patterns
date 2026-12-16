@@ -77,13 +77,17 @@ Resources:
       Configuration:
         WebhookEventsConfiguration:
           AuthConfiguration:
-            # The sender signs the request body with the shared secret and sends the HEX-encoded
-            # SHA-256 HMAC in the X-Signature header. Because no SecretValue is set, EventBridge generates the secret.
+            # The sender signs "<timestamp>.<body>" with the shared secret and sends the HEX-encoded SHA-256 HMAC
+            # in X-Signature and the timestamp in X-Timestamp. EventBridge rejects a request whose timestamp is
+            # older than the tolerance, so a captured request can't be replayed later. Because no SecretValue is set,
+            # EventBridge generates the secret.
             HmacAuthConfiguration:
               Algorithm: SHA256
               Encoding: HEX
               SignatureHttpHeader: X-Signature
-              SignedMessageComposition: BODY
+              SignedMessageComposition: TIMESTAMP_DOT_BODY
+              TimestampHttpHeader: X-Timestamp
+              TimestampToleranceInSeconds: 300
           RoleArn: !GetAtt WebhookRole.Arn
           # Copied into the event's Metadata under the lowercase header name. The deduplication hash
           # covers the copied headers, so list only headers that keep their value when the sender retries.

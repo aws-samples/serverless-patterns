@@ -7,7 +7,7 @@
   "introBox": {
     "headline": "How it works",
     "text": [
-      "This pattern deploys an Amazon EventBridge Custom Event Bus with a webhook event source. A sender, such as a shipping carrier, signs a JSON body with a shared secret and posts it to an HTTPS URL that EventBridge hosts, so you run no server. EventBridge verifies the HMAC signature against a secret that it creates in AWS Secrets Manager, drops a request that repeats an earlier one within 5 minutes, and publishes the accepted body to the bus.",
+      "This pattern deploys an Amazon EventBridge Custom Event Bus with a webhook event source. A sender, such as a shipping carrier, signs the timestamp and a JSON body with a shared secret and posts the request to an HTTPS URL that EventBridge hosts, so you run no server. EventBridge verifies the HMAC signature and the timestamp against a secret that it creates in AWS Secrets Manager, drops a request that repeats an earlier one within 5 minutes, and publishes the accepted body to the bus.",
       "A Subscriber filters the events on their payload and delivers each one, with the copied request header as metadata, to an Amazon SQS queue. A second queue receives a failure record for any event that cannot be delivered after the first attempt and two retries.",
       "This pattern deploys one event bus, one webhook event source, one Subscriber, two Amazon SQS queues, and two AWS Identity and Access Management (IAM) roles."
     ]
@@ -44,9 +44,9 @@
   },
   "testing": {
     "text": [
-      "Read the webhook URL and the signing secret, sign a JSON body with `openssl`, and post it with `curl`. The call returns HTTP 200, and the event arrives in the target queue with the copied header in its metadata.",
+      "Read the webhook URL and the signing secret, sign the timestamp and a JSON body with `openssl`, and post the request with `curl`. The call returns HTTP 200, and the event arrives in the target queue with the copied header in its metadata.",
       "Post the same request again. The call returns HTTP 200 and no second message arrives. Post it with a different `X-Carrier-Request-Id` and the event is published.",
-      "A wrong or missing signature returns HTTP 403, and a body that is not JSON returns HTTP 400.",
+      "A wrong or missing signature, or a timestamp more than 300 seconds old, returns HTTP 403, and a body that is not JSON returns HTTP 400.",
       "See the GitHub repo for the full commands."
     ]
   },
