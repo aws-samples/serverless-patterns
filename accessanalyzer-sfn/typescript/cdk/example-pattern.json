@@ -1,13 +1,13 @@
 {
-  "title": "Check IAM role policy changes with AWS IAM Access Analyzer and AWS Step Functions",
-  "description": "Amazon EventBridge starts an AWS Step Functions workflow when an inline IAM role policy changes. AWS IAM Access Analyzer checks the policy and Amazon SNS reports the result.",
+  "title": "Check IAM role policy changes with IAM Access Analyzer and AWS Step Functions",
+  "description": "Amazon EventBridge starts an AWS Step Functions workflow when an inline IAM role policy changes. IAM Access Analyzer checks the policy and Amazon SNS reports a failing one.",
   "language": "TypeScript",
   "level": "300",
   "framework": "AWS CDK",
   "introBox": {
     "headline": "How it works",
     "text": [
-      "This pattern checks every inline policy that is written to an IAM role whose name starts with a configured prefix. An Amazon EventBridge rule matches the IAM PutRolePolicy call recorded by AWS CloudTrail and starts an AWS Step Functions workflow. The workflow passes the policy document from the event straight to the IAM Access Analyzer CheckAccessNotGranted API with an AWS SDK service integration, so no AWS Lambda function is needed and no call to read the policy back is made.",
+      "This pattern checks every inline policy that is written to an AWS Identity and Access Management (IAM) role whose name starts with a configured prefix. An Amazon EventBridge rule matches the IAM PutRolePolicy call recorded by AWS CloudTrail and starts an AWS Step Functions workflow. The workflow passes the policy document from the event straight to the CheckAccessNotGranted API of AWS Identity and Access Management Access Analyzer (IAM Access Analyzer) with an AWS SDK service integration, so no AWS Lambda function is needed and no call to read the policy back is made.",
       "If the result is PASS the execution ends. If the result is FAIL, or the policy cannot be checked, the workflow publishes an Amazon SNS notification. By default the pattern only notifies. Removing the inline policy is an opt-in setting that is limited to the same role-name prefix.",
       "The pattern is detective and corrective, not preventive: the permission exists until the event is delivered and the workflow finishes. IAM events are delivered in us-east-1, so deploy the stack there."
     ]
@@ -55,7 +55,7 @@
   },
   "cleanup": {
     "text": [
-      "Delete the test role policies and the test role, then delete the stack: <code>npx cdk destroy</code>."
+      "Delete the test role policies and the test role, then delete the stack: <code>AWS_REGION=us-east-1 npx cdk destroy</code>."
     ]
   },
   "authors": [

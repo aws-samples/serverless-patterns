@@ -48,6 +48,11 @@ const ACTIONS_THAT_MUST_NOT_BE_GRANTED = [
  * CloudTrail event to the Access Analyzer CheckAccessNotGranted API and
  * notifies when the result is FAIL. Removing the inline policy is an opt-in
  * (context enableRemediation=true) and is limited to the same role-name prefix.
+ *
+ * The state machine uses JSONata. $states.input is the CloudTrail event that
+ * EventBridge passes in. An expression that fails, for example because the
+ * policy document is missing, raises States.QueryEvaluationError, which the
+ * Catch on the check handles like any other failed check.
  */
 export class AccessAnalyzerSfnStack extends Stack {
   constructor(scope: Construct, id: string, props?: StackProps) {
@@ -77,25 +82,26 @@ export class AccessAnalyzerSfnStack extends Stack {
       enforceSSL: true,
     });
 
-    // Reads the CloudTrail event that EventBridge passes in as the input.
-    const eventPath = (field: string) => sfn.JsonPath.stringAt(`$.detail.${field}`);
+    // A JSONata expression that reads a field of the CloudTrail event.
+    const fromEvent = (field: string) => `{% $states.input.detail.${field} %}`;
     const notify = (stateId: string, subject: string, message: { [key: string]: unknown }) =>
-      new tasks.SnsPublish(this, stateId, {
+      tasks.SnsPublish.jsonata(this, stateId, {
         topic,
         subject,
         message: sfn.TaskInput.fromObject({
-          roleName: eventPath('requestParameters.roleName'),
-          cloudTrailEventId: eventPath('eventID'),
+          roleName: fromEvent('requestParameters.roleName'),
+          cloudTrailEventId: fromEvent('eventID'),
           ...message,
         }),
       });
 
     // 1) The check. The policy document goes straight from the event to the API.
-    const check = new tasks.CallAwsService(this, 'CheckAccessNotGranted', {
+    // The state keeps the event as its output and stores the API result in $check.
+    const check = tasks.CallAwsService.jsonata(this, 'CheckAccessNotGranted', {
       service: 'accessanalyzer',
       action: 'checkAccessNotGranted',
       parameters: {
-        PolicyDocument: eventPath('requestParameters.policyDocument'),
+        PolicyDocument: fromEvent('requestParameters.policyDocument'),
         PolicyType: 'IDENTITY_POLICY',
         Access: [{ Actions: ACTIONS_THAT_MUST_NOT_BE_GRANTED }],
       },
@@ -103,7 +109,8 @@ export class AccessAnalyzerSfnStack extends Stack {
       // The API takes no resource, so the statement needs Resource "*".
       iamAction: 'access-analyzer:CheckAccessNotGranted',
       iamResources: ['*'],
-      resultPath: '$.check',
+      assign: { check: '{% $states.result %}' },
+      outputs: '{% $states.input %}',
     });
     // Permanent errors first, with no retry. Then only transient errors.
     check.addRetry({
@@ -122,33 +129,34 @@ export class AccessAnalyzerSfnStack extends Stack {
       backoffRate: 2,
     });
 
-    // 2) Policies that cannot be evaluated are reported, never silently passed.
-    // MarkNotEvaluated is used by the Choice states, which have no error of
-    // their own. A failed API call goes to the notification directly, so the
-    // Access Analyzer error stays in $.error and reaches the message.
-    const markNotEvaluated = new sfn.Pass(this, 'MarkNotEvaluated', {
-      result: sfn.Result.fromObject({
-        Error: 'PolicyNotEvaluated',
-        Cause: 'The event has no policy document string, or the result was not PASS or FAIL.',
-      }),
-      resultPath: '$.error',
-    });
+    // 2) A policy that cannot be evaluated is reported, never silently passed.
+    // The error is kept in $error: the API error for a failed call, or the
+    // text below when the result is neither PASS nor FAIL.
     const notifyNotEvaluated = notify('NotifyNotEvaluated', 'IAM policy could not be checked', {
       status: 'POLICY_NOT_EVALUATED',
-      error: sfn.JsonPath.objectAt('$.error'),
+      error: '{% $error %}',
     });
-    markNotEvaluated.next(notifyNotEvaluated).next(
-      new sfn.Fail(this, 'PolicyNotEvaluated', {
+    notifyNotEvaluated.next(
+      sfn.Fail.jsonata(this, 'PolicyNotEvaluated', {
         error: 'PolicyNotEvaluated',
         cause: 'The policy document could not be checked. See the Amazon SNS notification.',
       }),
     );
-    check.addCatch(notifyNotEvaluated, { resultPath: '$.error' });
+    check.addCatch(notifyNotEvaluated, {
+      assign: { error: '{% $states.errorOutput %}' },
+      outputs: '{% $states.input %}',
+    });
+    const markNotEvaluated = sfn.Pass.jsonata(this, 'MarkNotEvaluated', {
+      assign: {
+        error: { Error: 'PolicyNotEvaluated', Cause: 'IAM Access Analyzer returned neither PASS nor FAIL.' },
+      },
+    });
+    markNotEvaluated.next(notifyNotEvaluated);
 
     // 3) FAIL: notify only, or remove the inline policy when opted in.
     const violation = {
-      policyName: eventPath('requestParameters.policyName'),
-      accessAnalyzerResult: sfn.JsonPath.objectAt('$.check'),
+      policyName: fromEvent('requestParameters.policyName'),
+      accessAnalyzerResult: '{% $check %}',
     };
     const notifyViolation = notify('NotifyViolation', 'IAM policy grants blocked access', {
       status: 'POLICY_FAILS_CHECK',
@@ -157,56 +165,45 @@ export class AccessAnalyzerSfnStack extends Stack {
     });
     let onFail: sfn.IChainable = notifyViolation;
     if (remediate) {
-      // A States.ALL Catch does not catch States.Runtime, so the next two states only read fields that every
-      // successful PutRolePolicy event carries: the rule matches roleName and policyName is a required parameter.
-      const removePolicy = new tasks.CallAwsService(this, 'RemoveInlinePolicy', {
+      const removePolicy = tasks.CallAwsService.jsonata(this, 'RemoveInlinePolicy', {
         service: 'iam',
         action: 'deleteRolePolicy',
         parameters: {
-          RoleName: eventPath('requestParameters.roleName'),
-          PolicyName: eventPath('requestParameters.policyName'),
+          RoleName: fromEvent('requestParameters.roleName'),
+          PolicyName: fromEvent('requestParameters.policyName'),
         },
         iamAction: 'iam:DeleteRolePolicy',
         // Wildcard suffix: only roles whose name starts with the prefix.
         iamResources: [`arn:${this.partition}:iam::${this.account}:role/${prefix}*`],
-        resultPath: '$.removed',
+        outputs: '{% $states.input %}',
       });
       removePolicy.addRetry({ errors: ['Iam.ServiceFailureException'], interval: Duration.seconds(2), maxAttempts: 3 });
       removePolicy.addCatch(
         notify('NotifyRemovalFailed', 'IAM policy removal failed', {
           status: 'POLICY_REMOVAL_FAILED',
-          error: sfn.JsonPath.objectAt('$.error'),
+          error: '{% $error %}',
           ...violation,
-        }).next(new sfn.Fail(this, 'RemovalFailed', { error: 'RemovalFailed', cause: 'DeleteRolePolicy failed.' })),
-        { resultPath: '$.error' },
+        }).next(sfn.Fail.jsonata(this, 'RemovalFailed', { error: 'RemovalFailed', cause: 'DeleteRolePolicy failed.' })),
+        { assign: { error: '{% $states.errorOutput %}' }, outputs: '{% $states.input %}' },
       );
       removePolicy.next(notify('NotifyRemoved', 'IAM policy removed', { status: 'POLICY_REMOVED', policyRemoved: true, ...violation }));
-      onFail = new sfn.Choice(this, 'RoleInPrefixScope')
-        .when(sfn.Condition.stringMatches('$.detail.requestParameters.roleName', `${prefix}*`), removePolicy)
+      // The rule matches the prefix in any case, because IAM role names are not case sensitive. This
+      // check is case sensitive, so only a role that uses the prefix exactly as configured is changed.
+      onFail = sfn.Choice.jsonata(this, 'RoleInPrefixScope')
+        .when(
+          sfn.Condition.jsonata(`{% $substring($states.input.detail.requestParameters.roleName, 0, ${prefix.length}) = "${prefix}" %}`),
+          removePolicy,
+        )
         .otherwise(notifyViolation);
     }
 
-    // 4) Decide. isPresent guards keep a missing field from raising States.Runtime.
-    const definition = new sfn.Choice(this, 'HasPolicyDocument')
-      .when(
-        sfn.Condition.and(
-          sfn.Condition.isPresent('$.detail.requestParameters.policyDocument'),
-          sfn.Condition.isString('$.detail.requestParameters.policyDocument'),
-        ),
-        check.next(
-          new sfn.Choice(this, 'EvaluateResult')
-            .when(
-              sfn.Condition.and(sfn.Condition.isPresent('$.check.Result'), sfn.Condition.stringEquals('$.check.Result', 'PASS')),
-              new sfn.Succeed(this, 'PolicyCompliant'),
-            )
-            .when(
-              sfn.Condition.and(sfn.Condition.isPresent('$.check.Result'), sfn.Condition.stringEquals('$.check.Result', 'FAIL')),
-              onFail,
-            )
-            .otherwise(markNotEvaluated),
-        ),
-      )
-      .otherwise(markNotEvaluated);
+    // 4) Decide on the result of the check.
+    const definition = check.next(
+      sfn.Choice.jsonata(this, 'EvaluateResult')
+        .when(sfn.Condition.jsonata("{% $check.Result = 'PASS' %}"), sfn.Succeed.jsonata(this, 'PolicyCompliant'))
+        .when(sfn.Condition.jsonata("{% $check.Result = 'FAIL' %}"), onFail)
+        .otherwise(markNotEvaluated),
+    );
 
     const logGroup = new logs.LogGroup(this, 'StateMachineLogs', {
       retention: logs.RetentionDays.ONE_WEEK,
@@ -216,6 +213,7 @@ export class AccessAnalyzerSfnStack extends Stack {
     const stateMachine = new sfn.StateMachine(this, 'StateMachine', {
       stateMachineName: resourceName,
       stateMachineType: sfn.StateMachineType.STANDARD,
+      queryLanguage: sfn.QueryLanguage.JSONATA,
       definitionBody: sfn.DefinitionBody.fromChainable(definition),
       role: new iam.Role(this, 'StateMachineRole', {
         assumedBy: new iam.ServicePrincipal('states.amazonaws.com').withConditions({
