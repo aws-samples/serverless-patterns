@@ -6,7 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>TravelBooking</RootNamespace>
-    <AssemblyName>TravelBooking</AssemblyName>
+    <AssemblyName>TravelBooking</AssemblyName>    
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
   </PropertyGroup>
 
   <ItemGroup>

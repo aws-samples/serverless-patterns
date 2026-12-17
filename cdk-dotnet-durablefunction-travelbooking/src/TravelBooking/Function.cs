@@ -67,9 +67,16 @@ internal sealed class FlightBookingHandler
 
         if (!availability.IsAvailable)
         {
-            return new FlightBookingResult(
+            var unavailableResult = new FlightBookingResult(
                 request.BookingId, "Unavailable", null, 0,
                 availability.UnavailableReason, actions);
+
+            await ctx.StepAsync(
+                async (_, ct) => await SaveResultAsync(request.BookingId, unavailableResult, ct),
+                name: "save-unavailable-result",
+                config: PersistStepConfig);
+
+            return unavailableResult;
         }
 
         actions.Add($"Flight available at ${availability.FarePrice}");
