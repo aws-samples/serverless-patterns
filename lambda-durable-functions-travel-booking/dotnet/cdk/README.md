@@ -2,7 +2,7 @@
 
 This sample demonstrates a flight booking workflow using **AWS Lambda durable functions** for .NET. The workflow checks availability, suspends while waiting for the payment gateway to confirm (callback), books with the airline, and handles failures with saga compensation. It spans minutes with zero idle compute cost.
 
-Learn more about this pattern at Serverless Land Patterns: https://serverlessland.com/patterns/cdk-dotnet-durablefunction-travelbooking
+Learn more about this pattern at Serverless Land Patterns: https://serverlessland.com/patterns/lambda-durable-functions-travel-booking-cdk-dotnet
 
 Important: this application uses various AWS services and there are costs associated with these services after the Free Tier usage - please see the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. You are responsible for any AWS costs incurred. No warranty is implied in this example.
 
@@ -82,7 +82,7 @@ After the callback resumes the workflow:
 
     ```bash
     git clone https://github.com/aws-samples/serverless-patterns
-    cd serverless-patterns/cdk-dotnet-durablefunction-travelbooking
+    cd serverless-patterns/lambda-durable-functions-travel-booking/dotnet/cdk
     ```
 
 1. Deploy the stack. `cdk deploy` runs `dotnet publish` for you during synthesis, so a separate `dotnet build` is optional:
