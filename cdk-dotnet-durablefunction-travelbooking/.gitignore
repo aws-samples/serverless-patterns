@@ -25,3 +25,10 @@ cdk.out/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local environments / editors
+.venv/
+.vscode/
+*.swp
+.env
+*.log

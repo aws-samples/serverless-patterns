@@ -4,7 +4,6 @@ namespace TravelBooking;
 
 public sealed record FlightBookingRequest(
     string BookingId,
-    string TravelerId,
     string Email,
     FlightDetails Flight,
     PaymentInfo Payment);
@@ -43,8 +42,8 @@ public sealed record PaymentConfirmation(
 /// </summary>
 public sealed record PaymentCallbackRequest(
     string CallbackId,
-    string Status,
-    string TransactionRef);
+    string? Status,
+    string? TransactionRef);
 
 public sealed record FlightConfirmation(
     string ConfirmationId,

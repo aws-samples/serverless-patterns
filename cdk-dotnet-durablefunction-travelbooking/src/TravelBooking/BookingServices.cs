@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace TravelBooking;
 
 /// <summary>
@@ -19,13 +22,16 @@ internal static class AvailabilityService
 
 /// <summary>
 /// Payment gateway mock. Authorize holds funds, Capture settles, Reverse releases.
+/// Steps can run more than once (retries, interrupted checkpoints), so a real gateway
+/// call must carry an idempotency key. The mock derives its IDs from the key, which
+/// makes a repeated call return the same authorization instead of a second hold.
 /// </summary>
 internal static class PaymentService
 {
     public static Task<PaymentAuthResult> AuthorizeAsync(
-        PaymentInfo payment, decimal amount, CancellationToken ct)
+        PaymentInfo payment, decimal amount, string idempotencyKey, CancellationToken ct)
     {
-        var authId = $"AUTH-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+        var authId = $"AUTH-{ShortHash(idempotencyKey)}";
         return Task.FromResult(new PaymentAuthResult(authId, "Authorized", amount));
     }
 
@@ -33,48 +39,44 @@ internal static class PaymentService
         => Task.CompletedTask; // Settle the hold
 
     public static Task ReverseAsync(string authorizationId, CancellationToken ct)
-        => Task.CompletedTask; // Release the hold — funds returned
+        => Task.CompletedTask; // Release the hold, funds returned
+
+    internal static string ShortHash(string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..8];
 }
 
 /// <summary>
 /// Flight booking service mock.
-/// In production: calls airline reservation system.
+/// In production: calls airline reservation system, passing the idempotency key
+/// so that a retried call does not create a second reservation.
 /// </summary>
 internal static class FlightService
 {
     public static Task<FlightConfirmation> BookAsync(
-        FlightDetails flight, string bookingId, CancellationToken ct)
+        FlightDetails flight, string idempotencyKey, decimal price, CancellationToken ct)
     {
         // "FAIL" origin simulates airline rejecting reservation after payment
         if (flight.Origin.Equals("FAIL", StringComparison.OrdinalIgnoreCase))
             return Task.FromResult(new FlightConfirmation("", "Failed", "", 0));
 
-        var confirmationId = $"FL-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
-        var flightNumber = $"AW{Random.Shared.Next(100, 999)}";
-        var price = Math.Round(250m + Random.Shared.Next(100, 800), 2);
+        var hash = PaymentService.ShortHash(idempotencyKey);
+        var flightNumber = $"AW{100 + Convert.ToInt32(hash[..3], 16) % 900}";
 
-        return Task.FromResult(new FlightConfirmation(confirmationId, "Confirmed", flightNumber, price));
+        return Task.FromResult(new FlightConfirmation($"FL-{hash}", "Confirmed", flightNumber, price));
     }
 
     public static Task CancelAsync(string confirmationId, CancellationToken ct)
-        => Task.CompletedTask;
+        => Task.CompletedTask; // Release the seat
 }
 
 /// <summary>
 /// Email/notification service mock.
-/// In production: SES or SNS with a deep link for seat selection.
+/// In production: Amazon Simple Email Service (Amazon SES) or Amazon Simple Notification Service
+/// (Amazon SNS) with a deep link for seat selection.
 /// </summary>
 internal static class NotificationService
 {
     public static Task SendConfirmationAsync(
         string email, string bookingId, FlightConfirmation flight, CancellationToken ct)
         => Task.CompletedTask;
-}
-
-/// <summary>
-/// Exception thrown when a booking service cannot complete a reservation.
-/// </summary>
-public sealed class BookingException : Exception
-{
-    public BookingException(string message) : base(message) { }
 }

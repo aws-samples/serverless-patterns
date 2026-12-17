@@ -3,6 +3,8 @@ using Amazon.CDK;
 using Amazon.CDK.AWS.APIGateway;
 using Amazon.CDK.AWS.DynamoDB;
 using Amazon.CDK.AWS.Lambda;
+using Amazon.CDK.AWS.Logs;
+using Amazon.CDK.AWS.SQS;
 using Constructs;
 
 namespace Infra;
@@ -13,7 +15,7 @@ internal sealed class InfraStack : Stack
         : base(scope, id, props)
     {
         // ──────────────────────────────────────────────────────────────────
-        // DynamoDB Table — stores callback IDs (for testing) and results
+        // Amazon DynamoDB table — stores callback IDs (for testing) and results
         // ──────────────────────────────────────────────────────────────────
         var bookingsTable = new Table(this, "BookingsTable", new TableProps
         {
@@ -28,11 +30,35 @@ internal sealed class InfraStack : Stack
                 Type = AttributeType.STRING
             },
             BillingMode = BillingMode.PAY_PER_REQUEST,
+            Encryption = TableEncryption.AWS_MANAGED,
+            // Callback items are useless after the callback timeout; DynamoDB TTL removes them.
+            TimeToLiveAttribute = "ExpiresAt",
             RemovalPolicy = RemovalPolicy.DESTROY
         });
 
         // ──────────────────────────────────────────────────────────────────
-        // Lambda Function — Durable flight booking workflow
+        // Log groups with a retention period. Without them, Lambda creates log groups
+        // that never expire and that `cdk destroy` leaves behind.
+        // ──────────────────────────────────────────────────────────────────
+        LogGroup CreateLogGroup(string id) => new(this, id, new LogGroupProps
+        {
+            Retention = RetentionDays.ONE_WEEK,
+            RemovalPolicy = RemovalPolicy.DESTROY
+        });
+
+        // ──────────────────────────────────────────────────────────────────
+        // Dead-letter queue — the durable function is invoked asynchronously, so
+        // a failed invocation would otherwise be lost.
+        // ──────────────────────────────────────────────────────────────────
+        var bookingDlq = new Queue(this, "BookingFunctionDlq", new QueueProps
+        {
+            RetentionPeriod = Duration.Days(14),
+            Encryption = QueueEncryption.SQS_MANAGED,
+            EnforceSSL = true
+        });
+
+        // ──────────────────────────────────────────────────────────────────
+        // Lambda function — Durable flight booking workflow
         // ──────────────────────────────────────────────────────────────────
         var publishOutputPath = PublishLambdaProject("src/TravelBooking/TravelBooking.csproj");
 
@@ -42,23 +68,28 @@ internal sealed class InfraStack : Stack
             Handler = "TravelBooking::TravelBooking.FlightBookingHandler::Handler",
             Code = Code.FromAsset(publishOutputPath),
             MemorySize = 512,
-            Timeout = Duration.Seconds(900),
+            Architecture = Architecture.X86_64,
+            // Timeout limits each replay invocation, not the whole workflow.
+            Timeout = Duration.Seconds(60),
+            DeadLetterQueue = bookingDlq,
+            LogGroup = CreateLogGroup("BookingFunctionLogs"),
             DurableConfig = new DurableConfig
             {
-                ExecutionTimeout = Duration.Minutes(15),
+                // Covers the whole execution: up to 10 min callback wait, 2 min timer and step retries.
+                ExecutionTimeout = Duration.Minutes(30),
                 RetentionPeriod = Duration.Days(7)
             },
             Environment = new Dictionary<string, string>
             {
                 ["BOOKINGS_TABLE_NAME"] = bookingsTable.TableName
             },
-            Description = "Durable Function: Flight booking with payment callback and saga compensation (15-min execution timeout)"
+            Description = "Lambda durable function: flight booking with payment callback and saga compensation (30-min execution timeout)"
         });
 
-        bookingsTable.GrantReadWriteData(bookingFunction);
+        bookingsTable.Grant(bookingFunction, "dynamodb:PutItem");
 
         // ──────────────────────────────────────────────────────────────────
-        // Lambda Function — Booking starter (thin proxy for API Gateway)
+        // Lambda function — Booking starter (thin proxy for Amazon API Gateway)
         // Receives the HTTP request, invokes the durable function async,
         // and returns 202 immediately.
         // ──────────────────────────────────────────────────────────────────
@@ -68,7 +99,10 @@ internal sealed class InfraStack : Stack
             Handler = "TravelBooking::TravelBooking.BookingStarterHandler::Handler",
             Code = Code.FromAsset(publishOutputPath),
             MemorySize = 256,
-            Timeout = Duration.Seconds(30),
+            Architecture = Architecture.X86_64,
+            // Keep below the 29-second API Gateway integration timeout.
+            Timeout = Duration.Seconds(10),
+            LogGroup = CreateLogGroup("BookingStarterFunctionLogs"),
             Environment = new Dictionary<string, string>
             {
                 ["BOOKING_FUNCTION_ARN"] = bookingFunction.CurrentVersion.FunctionArn
@@ -79,7 +113,7 @@ internal sealed class InfraStack : Stack
         bookingFunction.CurrentVersion.GrantInvoke(bookingStarterFunction);
 
         // ──────────────────────────────────────────────────────────────────
-        // Lambda Function — Payment callback handler
+        // Lambda function — Payment callback handler
         // Payment gateway calls this after user completes OTP verification.
         // It simply forwards the confirmation to resume the durable function.
         // ──────────────────────────────────────────────────────────────────
@@ -89,7 +123,9 @@ internal sealed class InfraStack : Stack
             Handler = "TravelBooking::TravelBooking.PaymentCallbackHandler::Handler",
             Code = Code.FromAsset(publishOutputPath),
             MemorySize = 256,
-            Timeout = Duration.Seconds(30),
+            Architecture = Architecture.X86_64,
+            Timeout = Duration.Seconds(10),
+            LogGroup = CreateLogGroup("PaymentCallbackFunctionLogs"),
             Description = "Payment callback — resumes the durable booking workflow when payment gateway confirms"
         });
 
@@ -102,23 +138,34 @@ internal sealed class InfraStack : Stack
                     "lambda:SendDurableExecutionCallbackSuccess",
                     "lambda:SendDurableExecutionCallbackFailure"
                 ],
-                Resources = [$"{bookingFunction.CurrentVersion.FunctionArn}/durable-execution/*"]
+                // ":*" matches every version, so callbacks for executions that started on an
+                // older version still work after a new deployment.
+                Resources = [$"{bookingFunction.FunctionArn}:*"]
             }));
 
         // ──────────────────────────────────────────────────────────────────
-        // REST API
+        // Amazon API Gateway REST API
         //   POST /bookings                          → start booking
         //   POST /bookings/payment-confirmation     → payment gateway confirms
         // ──────────────────────────────────────────────────────────────────
+        // NOTE: This API is unauthenticated to keep the sample easy to test.
+        // For real workloads, add an authorizer (for example an Amazon Cognito user pool authorizer)
+        // and consider attaching an AWS WAF web ACL to the stage.
         var api = new RestApi(this, "BookingApi", new RestApiProps
         {
             RestApiName = "FlightBookingApi",
-            Description = "Flight booking API"
+            Description = "Flight booking API",
+            DeployOptions = new StageOptions { ThrottlingRateLimit = 10, ThrottlingBurstLimit = 20 }
         });
 
         var bookingsResource = api.Root.AddResource("bookings");
         bookingsResource.AddMethod("POST", new LambdaIntegration(bookingStarterFunction));
 
+        // NOTE: This endpoint is unauthenticated to keep the sample easy to test.
+        // For real workloads, authenticate the payment gateway before resuming the workflow:
+        //  - verify an HMAC signature of the request body with a shared secret stored in AWS Secrets Manager, or
+        //  - use a Lambda REQUEST authorizer, IAM (SigV4) authorization, or mutual TLS on a custom domain.
+        // Treat the callback ID as a secret: anyone who holds it can resume the execution.
         var paymentConfirmResource = bookingsResource.AddResource("payment-confirmation");
         paymentConfirmResource.AddMethod("POST", new LambdaIntegration(paymentCallbackFunction));
 
@@ -146,7 +193,7 @@ internal sealed class InfraStack : Stack
         _ = new CfnOutput(this, "BookingsTableName", new CfnOutputProps
         {
             Value = bookingsTable.TableName,
-            Description = "DynamoDB table — query for callback ID and results"
+            Description = "Amazon DynamoDB table — query for callback ID and results"
         });
 
         _ = new CfnOutput(this, "BookingFunctionArn", new CfnOutputProps
@@ -158,29 +205,67 @@ internal sealed class InfraStack : Stack
 
     private static string PublishLambdaProject(string projectPath)
     {
+        var fullProjectPath = ResolveProjectPath(projectPath);
         var publishDir = Path.Combine(
-            Path.GetDirectoryName(projectPath)!,
+            Path.GetDirectoryName(fullProjectPath)!,
             "bin", "Release", "net10.0", "publish");
 
-        var process = Process.Start(new ProcessStartInfo
+        // Remove output from earlier publishes so stale files are not packaged.
+        if (Directory.Exists(publishDir))
+        {
+            Directory.Delete(publishDir, recursive: true);
+        }
+
+        var startInfo = new ProcessStartInfo
         {
             FileName = "dotnet",
-            Arguments = $"publish \"{projectPath}\" -c Release -r linux-x64 --self-contained false -o \"{publishDir}\"",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-        }) ?? throw new InvalidOperationException("Failed to start dotnet publish process.");
+        };
+        foreach (var arg in new[]
+        {
+            "publish", fullProjectPath, "-c", "Release",
+            "-r", "linux-x64", // matches Architecture.X86_64 on the functions
+            "--self-contained", "false", "-o", publishDir
+        })
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
 
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start dotnet publish process.");
+
+        // Read both streams asynchronously: if one pipe buffer fills while the other
+        // is being read, dotnet publish blocks and synth hangs.
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
+        var stdout = stdoutTask.GetAwaiter().GetResult();
+        var stderr = stderrTask.GetAwaiter().GetResult();
 
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException(
-                $"dotnet publish failed for '{projectPath}' (exit code {process.ExitCode}):\n{stderr}\n{stdout}");
+                $"dotnet publish failed for '{fullProjectPath}' (exit code {process.ExitCode}):\n{stderr}\n{stdout}");
         }
 
         return publishDir;
+    }
+
+    // Finds the project relative to the compiled Infra assembly, so synth works from any directory.
+    private static string ResolveProjectPath(string relativeProjectPath)
+    {
+        // relativeProjectPath is "src/TravelBooking/TravelBooking.csproj"; search upward for the "src" parent.
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, relativeProjectPath);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return Path.GetFullPath(relativeProjectPath);
     }
 }

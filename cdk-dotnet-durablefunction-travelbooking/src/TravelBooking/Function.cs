@@ -1,8 +1,8 @@
+using System.Globalization;
 using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.Model;
 using Amazon.Lambda.Core;
 using Amazon.Lambda.DurableExecution;
-using Amazon.Lambda.RuntimeSupport;
 using Amazon.Lambda.Serialization.SystemTextJson;
 
 [assembly: LambdaSerializer(typeof(DefaultLambdaJsonSerializer))]
@@ -10,7 +10,7 @@ using Amazon.Lambda.Serialization.SystemTextJson;
 namespace TravelBooking;
 
 /// <summary>
-/// Lambda Durable Function implementing a flight booking workflow with
+/// Lambda durable function implementing a flight booking workflow with
 /// payment confirmation callback, and saga compensation.
 ///
 /// Workflow:
@@ -22,26 +22,31 @@ namespace TravelBooking;
 ///   4b. SAGA COMPENSATION: if booking fails → reverse payment (checkpointed)
 ///   5. Wait for airline to confirm reservation (durable timer)
 ///   6. Capture payment (settle the hold)
-///   7. Send confirmation email
+///   6b. SAGA COMPENSATION: if capture fails → cancel flight, reverse payment
+///   7. Send confirmation email (best effort)
 ///   8. Persist final result
 /// </summary>
 internal sealed class FlightBookingHandler
 {
     private static readonly IAmazonDynamoDB DynamoDbClient = new AmazonDynamoDBClient();
 
+    // Compensation steps must not give up on a transient error halfway through a saga.
+    private static readonly StepConfig CompensationStepConfig = new()
+    {
+        RetryStrategy = RetryStrategy.Exponential(
+            maxAttempts: 10,
+            initialDelay: TimeSpan.FromSeconds(2),
+            maxDelay: TimeSpan.FromSeconds(60),
+            backoffRate: 2.0,
+            jitter: JitterStrategy.Full)
+    };
+
+    // Steps that only write to DynamoDB.
+    private static readonly StepConfig PersistStepConfig = new() { RetryStrategy = RetryStrategy.Transient };
+
     private static readonly string TableName =
         Environment.GetEnvironmentVariable("BOOKINGS_TABLE_NAME")
         ?? throw new InvalidOperationException("BOOKINGS_TABLE_NAME environment variable is not set.");
-
-    public static async Task Main()
-    {
-        var handler = new FlightBookingHandler();
-        var serializer = new DefaultLambdaJsonSerializer();
-        using var wrapper = HandlerWrapper.GetHandlerWrapper<DurableExecutionInvocationInput, DurableExecutionInvocationOutput>(
-            handler.Handler, serializer);
-        using var bootstrap = new LambdaBootstrap(wrapper);
-        await bootstrap.RunAsync();
-    }
 
     public Task<DurableExecutionInvocationOutput> Handler(
         DurableExecutionInvocationInput input, ILambdaContext context)
@@ -57,7 +62,8 @@ internal sealed class FlightBookingHandler
         // ══════════════════════════════════════════════════════════════════
         var availability = await ctx.StepAsync(
             async (_, ct) => await AvailabilityService.CheckFlightAsync(request.Flight, ct),
-            name: "check-availability");
+            name: "check-availability",
+            config: PersistStepConfig);
 
         if (!availability.IsAvailable)
         {
@@ -81,15 +87,18 @@ internal sealed class FlightBookingHandler
 
         // Store the callback ID so testers can retrieve it.
         // In production this would be sent to the payment gateway instead.
+        // The callback ID is a bearer token, so it is kept out of the actions list
+        // that ends up in the execution output and the RESULT item.
         await ctx.StepAsync(
             async (_, ct) => await SaveCallbackIdAsync(request.BookingId, otpCallback.CallbackId, ct),
-            name: "store-payment-callback-id");
+            name: "store-payment-callback-id",
+            config: PersistStepConfig);
 
-        actions.Add($"Payment callback created: {otpCallback.CallbackId}");
+        actions.Add("Payment callback created");
 
-        // The callback resumes here. GetResultAsync throws a CallbackException if the
-        // payment gateway reported a failure (declined) or if the 10-minute timeout
-        // elapsed. Either way, no funds were held, so we fail the booking cleanly.
+        // The callback resumes here. GetResultAsync throws if the payment gateway
+        // reported a failure (declined) or if the 10-minute timeout elapsed.
+        // Either way, no funds were held, so we fail the booking cleanly.
         PaymentConfirmation? paymentConfirmation;
         try
         {
@@ -98,16 +107,17 @@ internal sealed class FlightBookingHandler
         }
         catch (CallbackException ex)
         {
-            // Distinguish an explicit decline (failure callback sent by the gateway)
-            // from no response at all (the 10-minute callback timeout elapsed).
-            var declined = string.Equals(ex.ErrorType, "PaymentDeclined",
-                StringComparison.OrdinalIgnoreCase);
-
-            var reason = declined
-                ? "Payment was declined by the gateway. No funds were held."
-                : "Payment confirmation timed out after 10 minutes. No funds were held.";
-
-            var action = declined ? "Payment declined" : "Payment confirmation timed out";
+            var (reason, action) = ex switch
+            {
+                CallbackTimeoutException =>
+                    ("Payment confirmation timed out after 10 minutes. No funds were held.",
+                     "Payment confirmation timed out"),
+                CallbackFailedException f when string.Equals(f.ErrorType, "PaymentDeclined",
+                    StringComparison.OrdinalIgnoreCase) =>
+                    ("Payment was declined by the gateway. No funds were held.", "Payment declined"),
+                _ =>
+                    ("Payment confirmation failed. No funds were held.", "Payment confirmation failed")
+            };
 
             var failedResult = new FlightBookingResult(
                 request.BookingId, "Failed", null, 0, reason, [..actions, action]);
@@ -115,18 +125,20 @@ internal sealed class FlightBookingHandler
             // Persist the terminal result so it can be queried like any other outcome.
             await ctx.StepAsync(
                 async (_, ct) => await SaveResultAsync(request.BookingId, failedResult, ct),
-                name: "save-unconfirmed-result");
+                name: "save-unconfirmed-result",
+                config: PersistStepConfig);
 
             return failedResult;
         }
 
         // ══════════════════════════════════════════════════════════════════
         // Phase 3: Authorize payment (hold funds after OTP confirmed)
-        // Now that the user verified their identity, place the hold.
+        // Steps can run more than once (retries), so the gateway call carries
+        // an idempotency key. A repeated call returns the same authorization.
         // ══════════════════════════════════════════════════════════════════
         var paymentAuth = await ctx.StepAsync(
             async (_, ct) => await PaymentService.AuthorizeAsync(
-                request.Payment, availability.FarePrice, ct),
+                request.Payment, availability.FarePrice, $"{request.BookingId}-authorize", ct),
             name: "authorize-payment",
             config: new StepConfig { RetryStrategy = RetryStrategy.Default });
 
@@ -135,33 +147,42 @@ internal sealed class FlightBookingHandler
         // ══════════════════════════════════════════════════════════════════
         // Phase 4: Book the flight with the airline
         // ══════════════════════════════════════════════════════════════════
-        var flightConfirmation = await ctx.StepAsync(
-            async (_, ct) => await FlightService.BookAsync(request.Flight, request.BookingId, ct),
-            name: "book-flight",
-            config: new StepConfig { RetryStrategy = RetryStrategy.Default });
+        FlightConfirmation flightConfirmation;
+        string? bookingFailure = null;
+        try
+        {
+            flightConfirmation = await ctx.StepAsync(
+                async (_, ct) => await FlightService.BookAsync(
+                    request.Flight, $"{request.BookingId}-book", availability.FarePrice, ct),
+                name: "book-flight",
+                config: new StepConfig { RetryStrategy = RetryStrategy.Default });
+
+            if (flightConfirmation.Status == "Failed")
+                bookingFailure = "Airline rejected the booking.";
+        }
+        catch (StepException)
+        {
+            // Retries are exhausted. The failure is checkpointed, so this catch is replay-safe.
+            flightConfirmation = new FlightConfirmation("", "Failed", "", 0);
+            bookingFailure = "Airline booking failed after retries.";
+        }
 
         // ══════════════════════════════════════════════════════════════════
         // Phase 4b (Saga Compensation): If booking failed, reverse payment.
         // Each compensation is a checkpointed step — if Lambda is
         // interrupted during compensation, it resumes without re-executing.
         // ══════════════════════════════════════════════════════════════════
-        if (flightConfirmation.Status == "Failed")
+        if (bookingFailure is not null)
         {
             await ctx.StepAsync(
                 async (_, ct) => await PaymentService.ReverseAsync(paymentAuth.AuthorizationId, ct),
-                name: "compensate-reverse-payment");
+                name: "compensate-reverse-payment",
+                config: CompensationStepConfig);
 
             actions.Add($"Saga compensation: reversed payment {paymentAuth.AuthorizationId}");
 
-            await ctx.StepAsync(
-                async (_, ct) => await SaveResultAsync(request.BookingId,
-                    new FlightBookingResult(request.BookingId, "Failed", null, 0,
-                        "Airline rejected the booking.", actions), ct),
-                name: "save-compensated-result");
-
-            return new FlightBookingResult(
-                request.BookingId, "Failed", null, 0,
-                "Airline rejected the booking.", actions);
+            return await SaveFailedResultAsync(ctx, request.BookingId, bookingFailure, actions,
+                "save-compensated-result");
         }
 
         actions.Add($"Flight booked: {flightConfirmation.ConfirmationId}");
@@ -175,23 +196,57 @@ internal sealed class FlightBookingHandler
 
         // ══════════════════════════════════════════════════════════════════
         // Phase 6: Capture payment (settle the hold)
+        // Phase 6b (Saga Compensation): if capture fails after retries, undo
+        // the completed steps in reverse order: cancel the flight, then
+        // release the payment hold.
         // ══════════════════════════════════════════════════════════════════
-        await ctx.StepAsync(
-            async (_, ct) => await PaymentService.CaptureAsync(paymentAuth.AuthorizationId, ct),
-            name: "capture-payment",
-            config: new StepConfig { RetryStrategy = RetryStrategy.Default });
+        try
+        {
+            await ctx.StepAsync(
+                async (_, ct) => await PaymentService.CaptureAsync(paymentAuth.AuthorizationId, ct),
+                name: "capture-payment",
+                config: new StepConfig { RetryStrategy = RetryStrategy.Default });
+        }
+        catch (StepException)
+        {
+            await ctx.StepAsync(
+                async (_, ct) => await FlightService.CancelAsync(flightConfirmation.ConfirmationId, ct),
+                name: "compensate-cancel-flight",
+                config: CompensationStepConfig);
+
+            await ctx.StepAsync(
+                async (_, ct) => await PaymentService.ReverseAsync(paymentAuth.AuthorizationId, ct),
+                name: "compensate-reverse-payment-after-capture-failure",
+                config: CompensationStepConfig);
+
+            actions.Add($"Saga compensation: cancelled flight {flightConfirmation.ConfirmationId}");
+            actions.Add($"Saga compensation: reversed payment {paymentAuth.AuthorizationId}");
+
+            return await SaveFailedResultAsync(ctx, request.BookingId,
+                "Payment capture failed after retries.", actions, "save-capture-failed-result");
+        }
 
         actions.Add("Payment captured");
 
         // ══════════════════════════════════════════════════════════════════
-        // Phase 7: Send confirmation email and persist final result
+        // Phase 7: Send confirmation email (best effort)
+        // The booking is already paid and confirmed. A failed email must not
+        // turn a successful booking into a failed one.
         // ══════════════════════════════════════════════════════════════════
-        await ctx.StepAsync(
-            async (_, ct) => await NotificationService.SendConfirmationAsync(
-                request.Email, request.BookingId, flightConfirmation, ct),
-            name: "send-confirmation-email");
+        try
+        {
+            await ctx.StepAsync(
+                async (_, ct) => await NotificationService.SendConfirmationAsync(
+                    request.Email, request.BookingId, flightConfirmation, ct),
+                name: "send-confirmation-email",
+                config: PersistStepConfig);
 
-        actions.Add("Confirmation email sent");
+            actions.Add("Confirmation email sent");
+        }
+        catch (StepException)
+        {
+            actions.Add("Confirmation email could not be sent");
+        }
 
         // ══════════════════════════════════════════════════════════════════
         // Phase 8: Persist final result
@@ -202,16 +257,32 @@ internal sealed class FlightBookingHandler
 
         await ctx.StepAsync(
             async (_, ct) => await SaveResultAsync(request.BookingId, result, ct),
-            name: "save-result");
+            name: "save-result",
+            config: PersistStepConfig);
 
         return result;
     }
 
+    private static async Task<FlightBookingResult> SaveFailedResultAsync(
+        IDurableContext ctx, string bookingId, string reason, List<string> actions, string stepName)
+    {
+        var failedResult = new FlightBookingResult(bookingId, "Failed", null, 0, reason, [..actions]);
+
+        await ctx.StepAsync(
+            async (_, ct) => await SaveResultAsync(bookingId, failedResult, ct),
+            name: stepName,
+            config: PersistStepConfig);
+
+        return failedResult;
+    }
+
     // ─── DynamoDB Helpers ────────────────────────────────────────────────────
 
-    private async Task SaveCallbackIdAsync(
+    private static async Task SaveCallbackIdAsync(
         string bookingId, string callbackId, CancellationToken ct)
     {
+        var now = DateTimeOffset.UtcNow;
+
         await DynamoDbClient.PutItemAsync(new PutItemRequest
         {
             TableName = TableName,
@@ -220,12 +291,17 @@ internal sealed class FlightBookingHandler
                 ["BookingId"] = new() { S = bookingId },
                 ["SK"] = new() { S = "CALLBACK#otp" },
                 ["CallbackId"] = new() { S = callbackId },
-                ["CreatedAt"] = new() { S = DateTime.UtcNow.ToString("O") }
+                ["CreatedAt"] = new() { S = now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) },
+                // The callback is useless after its 10-minute timeout; let DynamoDB TTL remove the item.
+                ["ExpiresAt"] = new()
+                {
+                    N = now.AddDays(1).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)
+                }
             }
         }, ct);
     }
 
-    private async Task SaveResultAsync(
+    private static async Task SaveResultAsync(
         string bookingId, FlightBookingResult result, CancellationToken ct)
     {
         var item = new Dictionary<string, AttributeValue>
@@ -233,8 +309,8 @@ internal sealed class FlightBookingHandler
             ["BookingId"] = new() { S = bookingId },
             ["SK"] = new() { S = "RESULT" },
             ["Status"] = new() { S = result.Status },
-            ["TotalCharged"] = new() { N = result.TotalCharged.ToString("F2") },
-            ["CompletedAt"] = new() { S = DateTime.UtcNow.ToString("O") }
+            ["TotalCharged"] = new() { N = result.TotalCharged.ToString("F2", CultureInfo.InvariantCulture) },
+            ["CompletedAt"] = new() { S = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture) }
         };
 
         if (result.Flight is not null)
@@ -246,8 +322,9 @@ internal sealed class FlightBookingHandler
         if (result.FailureReason is not null)
             item["FailureReason"] = new() { S = result.FailureReason };
 
+        // A list keeps the order of the audit trail and allows repeated entries.
         if (result.Actions.Count > 0)
-            item["Actions"] = new() { SS = result.Actions };
+            item["Actions"] = new() { L = result.Actions.Select(a => new AttributeValue { S = a }).ToList() };
 
         await DynamoDbClient.PutItemAsync(new PutItemRequest
         {
