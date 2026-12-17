@@ -10,32 +10,41 @@ export class AgentcoreGatewaySfnStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
+    // Derived from the stack name so a second stack in the same Region does not collide.
+    const gatewayName = `${this.stackName}-gateway`;
+
+    // How long an approver has to answer. The task times out after this, and a task token is
+    // useless after that, so the queue does not keep a message longer.
+    const approvalWindow = cdk.Duration.hours(1);
+
     // Approver inbox: the workflow puts the task token and the request here.
     // Task tokens are secrets, so the queue is encrypted and only accepts TLS.
+    // A message that was read stays hidden for five minutes: time to complete the task and delete it.
     const inbox = new sqs.Queue(this, 'ApproverInbox', {
       encryption: sqs.QueueEncryption.SQS_MANAGED,
       enforceSSL: true,
-      retentionPeriod: cdk.Duration.hours(2),
+      retentionPeriod: approvalWindow,
+      visibilityTimeout: cdk.Duration.minutes(5),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
     // Standard workflow with one callback task: it sends the task token to the
     // queue and waits until someone calls SendTaskSuccess or SendTaskFailure.
-    const askApprover = new tasks.SqsSendMessage(this, 'AskApprover', {
+    const askApprover = tasks.SqsSendMessage.jsonata(this, 'AskApprover', {
       queue: inbox,
       messageBody: sfn.TaskInput.fromObject({
-        taskToken: sfn.JsonPath.taskToken,
-        request: sfn.JsonPath.entirePayload,
+        taskToken: '{% $states.context.Task.Token %}',
+        request: '{% $states.input %}',
       }),
       integrationPattern: sfn.IntegrationPattern.WAIT_FOR_TASK_TOKEN,
       // SDK integrations have no timeout unless one is set.
-      taskTimeout: sfn.Timeout.duration(cdk.Duration.hours(1)),
+      taskTimeout: sfn.Timeout.duration(approvalWindow),
     });
     // No Retry on purpose: States.TaskFailed would also match a SendTaskFailure
     // from the approver and would ask again after a rejection. Other errors
     // end the execution with the error and cause from the task.
     askApprover.addCatch(
-      new sfn.Fail(this, 'ApprovalTimedOut', {
+      sfn.Fail.jsonata(this, 'ApprovalTimedOut', {
         error: 'ApprovalTimedOut',
         cause: 'No SendTaskSuccess or SendTaskFailure arrived within one hour.',
       }),
@@ -44,19 +53,21 @@ export class AgentcoreGatewaySfnStack extends cdk.Stack {
 
     const workflow = new sfn.StateMachine(this, 'ApprovalWorkflow', {
       stateMachineType: sfn.StateMachineType.STANDARD,
+      queryLanguage: sfn.QueryLanguage.JSONATA,
       definitionBody: sfn.DefinitionBody.fromChainable(askApprover),
     });
 
     // Gateway service role. AgentCore Gateway assumes it to call Step Functions.
     // Only the four operations that the two targets expose are allowed.
-    // The Gateway ID does not exist yet when the role is created (the Gateway needs the role),
-    // so the trust policy covers every Gateway in this account and Region.
+    // The Gateway ID does not exist yet when the role is created (the Gateway needs the role).
+    // A Gateway ID is the lowercased Gateway name, a hyphen and ten characters, and ArnLike is
+    // case-sensitive, so the lowercase name prefix limits the trust to this stack's Gateway.
     const gatewayRole = new iam.Role(this, 'GatewayRole', {
       assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com', {
         conditions: {
           StringEquals: { 'aws:SourceAccount': this.account },
           ArnLike: {
-            'aws:SourceArn': `arn:${this.partition}:bedrock-agentcore:${this.region}:${this.account}:gateway/*`,
+            'aws:SourceArn': `arn:${this.partition}:bedrock-agentcore:${this.region}:${this.account}:gateway/${gatewayName.toLowerCase()}-*`,
           },
         },
       }),
@@ -93,8 +104,7 @@ export class AgentcoreGatewaySfnStack extends cdk.Stack {
     // bedrock-agentcore:InvokeGateway on this Gateway. The protocol configuration is passed
     // explicitly because the L2 default turns on semantic search for the Gateway's tools.
     const gateway = new agentcore.Gateway(this, 'Gateway', {
-      // Derived from the stack name so a second stack in the same Region does not collide.
-      gatewayName: `${this.stackName}-gateway`,
+      gatewayName,
       role: gatewayRole,
       authorizerConfiguration: agentcore.GatewayAuthorizer.usingAwsIam(),
       protocolConfiguration: agentcore.GatewayProtocol.mcp({
@@ -146,5 +156,6 @@ export class AgentcoreGatewaySfnStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'GatewayArn', { value: gateway.gatewayArn });
     new cdk.CfnOutput(this, 'StateMachineArn', { value: workflow.stateMachineArn });
     new cdk.CfnOutput(this, 'QueueUrl', { value: inbox.queueUrl });
+    new cdk.CfnOutput(this, 'QueueArn', { value: inbox.queueArn });
   }
 }
