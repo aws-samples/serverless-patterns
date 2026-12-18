@@ -30,6 +30,10 @@ Important: this application uses various AWS services and there are costs associ
     ```
     cd serverless-patterns/s3-object-lock-lifecycle/python/sam
     ```
+1. Build the function:
+    ```
+    sam build
+    ```
 1. From the command line, use AWS SAM to deploy the AWS resources for the pattern as specified in the template.yaml file:
     ```
     sam deploy --guided
@@ -284,7 +288,7 @@ RecordsBucket  The bucket you tried to delete is not empty.
                You must delete all versions in the bucket. (Status Code: 409)
 ```
 
-CloudFormation will not remove a bucket that still holds objects, and those objects are locked. Empty it first.
+AWS CloudFormation will not remove a bucket that still holds objects, and those objects are locked. Empty it first.
 
 1. See what is holding the bucket. This reports and changes nothing:
     ```bash
