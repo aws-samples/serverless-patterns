@@ -1,0 +1,287 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Rebuild an Amazon S3 Vectors index nightly with AWS Step Functions, writing batches
+  that stay inside the per-index write limits, then move an AWS Systems Manager
+  parameter to the new index and delete the old one. The live index is never written
+  to, so a failed rebuild leaves it serving queries untouched.
+
+Parameters:
+  VectorBucketName:
+    Type: String
+    Default: reindex-swap-vectors
+    AllowedPattern: '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'
+    Description: >
+      Name for the S3 vector bucket. Vector bucket names are unique within an account
+      and Region, so a second copy of this stack in the same Region needs a different
+      value. Lowercase letters, numbers and hyphens only.
+
+  SourcePrefix:
+    Type: String
+    Default: documents/
+    Description: Key prefix in the source bucket that the rebuild reads.
+
+  IndexPrefix:
+    Type: String
+    Default: docs
+    AllowedPattern: '^[a-z0-9][a-z0-9-]{0,20}$'
+    Description: >
+      Prefix for each run's index name. The rest of the name is a UUID, so two runs
+      on the same day cannot collide.
+
+  Dimension:
+    Type: Number
+    Default: 1024
+    Description: >
+      Embedding dimensions. Must match what the model returns. Amazon Titan Text
+      Embeddings V2 supports 1024, 512 and 256.
+
+  VectorsPerRequest:
+    Type: Number
+    Default: 500
+    MinValue: 1
+    MaxValue: 500
+    Description: >
+      Vectors per PutVectors call. 500 is the API maximum and the cheapest per
+      vector, so there is little reason to lower it.
+
+  TargetVectorsPerSecond:
+    Type: Number
+    Default: 2500
+    MinValue: 1
+    Description: >
+      The per-index ceiling on vectors inserted per second that the workers pace
+      themselves against. 2,500 is the documented limit. Lower it to leave headroom
+      for other writers on the same index.
+
+  MapConcurrency:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: >
+      Parallel batch workers. Every worker writes to the same index, so this is
+      what divides the shared write budget: each one waits
+      VectorsPerRequest x MapConcurrency / TargetVectorsPerSecond seconds between
+      calls. At the defaults that is one call per worker per second, and five full
+      batches a second reaches 2,500 vectors a second exactly.
+
+  DocumentsPerBatch:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: >
+      Documents handed to one worker. Each worker embeds its documents one chunk at
+      a time, so keep this small enough that a batch finishes inside the function
+      timeout.
+
+  ScheduleExpression:
+    Type: String
+    Default: cron(0 3 * * ? *)
+    Description: When the rebuild runs. Defaults to 03:00 UTC daily.
+
+  ScheduleState:
+    Type: String
+    Default: ENABLED
+    AllowedValues:
+      - ENABLED
+      - DISABLED
+    Description: >
+      Set to DISABLED while you evaluate the pattern, so it does not rebuild and
+      bill Amazon Bedrock every night until you delete the stack.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    MemorySize: 512
+    Timeout: 600
+
+Resources:
+  # Source documents. The rebuild reads every object under SourcePrefix.
+  SourceBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # Indexes are created and deleted by the workflow at run time, not here, so
+  # only the bucket is declared.
+  VectorBucket:
+    Type: AWS::S3Vectors::VectorBucket
+    Properties:
+      VectorBucketName: !Ref VectorBucketName
+
+  # The only thing that says which index is live. Readers resolve this; the
+  # workflow is the only writer. "none" means nothing has been built yet.
+  LiveIndexParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/${AWS::StackName}/vectors/live-index'
+      Type: String
+      Value: none
+      Description: Name of the S3 Vectors index currently serving queries
+
+  # Declared here rather than left to Lambda to create implicitly, so that
+  # deleting the stack also deletes the logs instead of leaving them behind.
+  EmbedBatchLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-embed-batch'
+      RetentionInDays: 7
+
+  # Amazon EventBridge Scheduler starting the workflow is the one asynchronous
+  # hand-off here, and a StartExecution that failed every retry would be
+  # invisible. The schedule retries, then parks the failed trigger here.
+  #
+  # The function itself needs no failure destination: Step Functions invokes it
+  # synchronously, so a failure propagates into the Map state, which rolls the
+  # rebuild back and leaves the execution marked FAILED in the history.
+  ScheduleFailureQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  EmbedBatchFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/embed_batch/
+      Handler: app.handler
+      Description: Embeds a batch of documents and writes them in paced PutVectors calls
+      LoggingConfig:
+        LogGroup: !Ref EmbedBatchLogGroup
+      Environment:
+        Variables:
+          SOURCE_BUCKET: !Ref SourceBucket
+          VECTOR_BUCKET: !Ref VectorBucketName
+          MODEL_ID: amazon.titan-embed-text-v2:0
+          DIMENSION: !Ref Dimension
+          VECTORS_PER_REQUEST: !Ref VectorsPerRequest
+          TARGET_VECTORS_PER_SECOND: !Ref TargetVectorsPerSecond
+          # Must match the Map state's MaxConcurrency below, or the pacing is wrong.
+          MAP_CONCURRENCY: !Ref MapConcurrency
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref SourceBucket
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
+            - Effect: Allow
+              # Writes go to whichever index the run created, so the index segment
+              # cannot be named here. Scoped to this vector bucket.
+              Action: s3vectors:PutVectors
+              Resource: !Sub 'arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${VectorBucketName}/index/*'
+
+  ReindexStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      # Named so the role below can reference its ARN without a circular
+      # dependency, and so two stacks can coexist in one Region.
+      Name: !Sub '${AWS::StackName}-reindex'
+      Type: STANDARD
+      DefinitionUri: statemachine/reindex.asl.json
+      DefinitionSubstitutions:
+        PointerParameterName: !Ref LiveIndexParameter
+        VectorBucketName: !Ref VectorBucketName
+        SourceBucketName: !Ref SourceBucket
+        SourcePrefix: !Ref SourcePrefix
+        IndexPrefix: !Ref IndexPrefix
+        Dimension: !Ref Dimension
+        MapConcurrency: !Ref MapConcurrency
+        DocumentsPerBatch: !Ref DocumentsPerBatch
+        EmbedFunctionArn: !GetAtt EmbedBatchFunction.Arn
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+                - ssm:PutParameter
+              Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/vectors/live-index'
+
+            - Effect: Allow
+              # CreateIndex is authorised against the index being created, not
+              # against the bucket, so the resource has to be the index path.
+              # A bucket-scoped statement here fails with AccessDeniedException
+              # naming the index ARN.
+              Action:
+                - s3vectors:CreateIndex
+                # Deleting the retired index, and the half-built one on rollback.
+                - s3vectors:DeleteIndex
+                - s3vectors:GetIndex
+              Resource: !Sub 'arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${VectorBucketName}/index/*'
+
+            - Effect: Allow
+              # The Map state's ItemReader lists the source objects.
+              Action: s3:ListBucket
+              Resource: !GetAtt SourceBucket.Arn
+
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt EmbedBatchFunction.Arn
+
+            - Effect: Allow
+              # A Distributed Map runs each batch as a child execution of this
+              # same state machine, so it needs to start and supervise itself.
+              Action: states:StartExecution
+              Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}-reindex'
+
+            - Effect: Allow
+              Action:
+                - states:DescribeExecution
+                - states:StopExecution
+              Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${AWS::StackName}-reindex/*'
+      Events:
+        Nightly:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: !Ref ScheduleExpression
+            State: !Ref ScheduleState
+            RetryPolicy:
+              MaximumRetryAttempts: 3
+              # Past this the next night's run supersedes it anyway.
+              MaximumEventAgeInSeconds: 3600
+            DeadLetterConfig:
+              Arn: !GetAtt ScheduleFailureQueue.Arn
+
+Outputs:
+  SourceBucketName:
+    Description: Upload documents here, under the SourcePrefix
+    Value: !Ref SourceBucket
+
+  VectorBucket:
+    Description: S3 vector bucket holding each run's index
+    Value: !Ref VectorBucketName
+
+  LiveIndexParameterName:
+    Description: Parameter naming the index that is currently live
+    Value: !Ref LiveIndexParameter
+
+  StateMachineArn:
+    Description: Rebuild workflow, runs on the schedule or on demand
+    Value: !Ref ReindexStateMachine
+
+  EmbedBatchFunctionName:
+    Description: Function that embeds and writes one batch
+    Value: !Ref EmbedBatchFunction
+
+  EmbedBatchLogGroupName:
+    Description: Log group for the embed function, deleted with the stack
+    Value: !Ref EmbedBatchLogGroup
+
+  ScheduleFailureQueueUrl:
+    Description: Triggers the schedule could not deliver. Should stay empty.
+    Value: !Ref ScheduleFailureQueue
+
+  WriteBudgetPerWorker:
+    Description: Seconds each worker waits between PutVectors calls
+    Value: !Sub '${VectorsPerRequest} x ${MapConcurrency} / ${TargetVectorsPerSecond}'
