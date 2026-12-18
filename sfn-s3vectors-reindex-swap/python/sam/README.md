@@ -34,6 +34,10 @@ Important: this application uses various AWS services and there are costs associ
     ```
     cd serverless-patterns/sfn-s3vectors-reindex-swap/python/sam
     ```
+1. Build the function:
+    ```
+    sam build
+    ```
 1. From the command line, use AWS SAM to deploy the AWS resources for the pattern as specified in the template.yaml file:
     ```
     sam deploy --guided
@@ -97,11 +101,13 @@ At the defaults that is `500 x 5 / 2500`, one `PutVectors` call per worker per s
 The live index is never touched, so there is nothing to undo on it.
 
 * A worker that fails after its retries fails the Map, because `ToleratedFailurePercentage` is 0. A `Catch` then runs **DiscardNewIndex**, which deletes the partly built index, and the execution ends on a `RebuildFailed` state. The pointer was never written.
-* A source prefix with no objects produces zero batches and a *successful* Map. Promoting then would point readers at an empty index, so **WasAnythingWritten** sends that case down the same discard path.
+* **WasAnythingWritten** totals the `written` counts the workers returned and refuses to promote an index that nothing landed in. It counts vectors rather than batches on purpose: a prefix holding only the zero-byte object a console "folder" creates still produces a batch, and the function skips that object, so a batch having run is not evidence that anything was stored. That state is the one place the workflow uses JSONata, for `$sum`; everything else stays on JSONPath.
+* **PromotePointer** retries, and catches to the same discard path. A throttled `PutParameter` would otherwise end the run with a complete new index that nothing points at. Writing the same value with `Overwrite` is idempotent, so retrying is always safe.
+* **RetireOldIndex** retries but deliberately does not catch. By that point the pointer has moved and readers are on the new index, so the run must not be rolled back. A delete that fails every retry fails the execution instead, which is the right outcome: the pointer no longer names the old index, so nothing else will ever come back to remove it, and it needs a person. `tools/cleanup.py` lists and deletes every index in the bucket if you need to tidy up.
 
 The function needs no on-failure destination. Step Functions invokes it synchronously, so a failure propagates into the Map rather than disappearing, and the source documents are still in Amazon S3 for the next run to re-read. Nothing is lost by a failed rebuild except a night of freshness, and the failed execution is visible in the Step Functions history. An alarm on the state machine's `ExecutionsFailed` metric is the right monitor.
 
-The one genuinely asynchronous hand-off is EventBridge Scheduler starting the execution. That has a retry policy and a dead-letter queue, so a trigger that could not be delivered is parked in `ScheduleFailureQueue` rather than vanishing.
+The one genuinely asynchronous hand-off is Amazon EventBridge Scheduler starting the execution. That has a retry policy and a dead-letter queue, so a trigger that could not be delivered is parked in `ScheduleFailureQueue` rather than vanishing.
 
 ## Testing
 
@@ -182,15 +188,20 @@ The specified index could not be found
 
 ### 3. Confirm a failed rebuild leaves the live index alone
 
-Point the function at a model that does not exist, so every worker fails:
+Point the function at a model that does not exist, so every worker fails.
+
+`update-function-configuration --environment` **replaces** the whole variable map rather than merging into it, so passing only `MODEL_ID` would drop `SOURCE_BUCKET`, `VECTOR_BUCKET` and the pacing settings, and putting `MODEL_ID` back afterwards would not bring them with it. Read the current map and change the one key:
 
 ```bash
 FUNCTION=$(aws cloudformation describe-stacks --stack-name $STACK \
   --query "Stacks[0].Outputs[?OutputKey=='EmbedBatchFunctionName'].OutputValue" --output text)
 LIVE=$(aws ssm get-parameter --name $POINTER --query 'Parameter.Value' --output text)
 
-aws lambda update-function-configuration --function-name $FUNCTION \
-  --environment "Variables={...,MODEL_ID=amazon.titan-embed-text-DOES-NOT-EXIST,...}"
+BROKEN=$(aws lambda get-function-configuration --function-name $FUNCTION \
+  --query 'Environment.Variables' --output json \
+  | jq -c '.MODEL_ID = "amazon.titan-embed-text-DOES-NOT-EXIST" | {Variables: .}')
+
+aws lambda update-function-configuration --function-name $FUNCTION --environment "$BROKEN"
 aws lambda wait function-updated --function-name $FUNCTION
 aws stepfunctions start-execution --state-machine-arn $SM
 ```
@@ -210,17 +221,50 @@ indexes          : [ "docs-c5fb1daa-0d24-42a8-b550-b06ff1199df5" ]
 vectors intact   : 1338
 ```
 
-Put `MODEL_ID` back to `amazon.titan-embed-text-v2:0` afterwards.
+Put the function back the same way, which keeps the other variables for the same reason:
 
-### 4. Confirm an empty source does not promote an empty index
+```bash
+FIXED=$(aws lambda get-function-configuration --function-name $FUNCTION \
+  --query 'Environment.Variables' --output json \
+  | jq -c '.MODEL_ID = "amazon.titan-embed-text-v2:0" | {Variables: .}')
 
-Redeploy with `SourcePrefix=nothing-here/` and start a run. The Map succeeds with zero batches, and the guard still refuses to promote:
+aws lambda update-function-configuration --function-name $FUNCTION --environment "$FIXED"
+aws lambda wait function-updated --function-name $FUNCTION
+```
+
+`sam deploy` will **not** undo this. The template's value never changed, so CloudFormation sees nothing to update and leaves the edited variable in place.
+
+### 4. Confirm a source with nothing to embed does not promote an empty index
+
+The interesting case is not an empty prefix, it is a prefix that looks non-empty. Create the zero-byte object an S3 console "folder" leaves behind, point the rebuild at it, and run:
+
+```bash
+aws s3api put-object --bucket $SOURCE --key "folderonly/" --content-length 0
+sam deploy --parameter-overrides SourcePrefix=folderonly/ ...
+aws stepfunctions start-execution --state-machine-arn $SM
+```
+
+The `ItemReader` finds that object, so a batch really does run. The function skips it, because a key ending in `/` has no content to embed, and the batch returns:
+
+```json
+[{ "written": 0, "requests": 0 }]
+```
+
+A batch having run is therefore not evidence that anything was stored, which is why the guard totals `written` rather than counting batches. The run fails and the pointer does not move:
 
 ```json
 { "status": "FAILED", "error": "RebuildFailed" }
 ```
 
-The pointer is unchanged and the empty index has been discarded.
+```
+live index before: docs-c9a280f7-9b3e-4b26-af77-d4697ab54bfe
+live index after : docs-c9a280f7-9b3e-4b26-af77-d4697ab54bfe
+indexes          : [ "docs-c9a280f7-9b3e-4b26-af77-d4697ab54bfe" ]
+```
+
+An entirely empty prefix produces zero batches and fails the same guard for the same reason.
+
+Put `SourcePrefix` back to `documents/` afterwards.
 
 ### 5. Unit tests
 
@@ -276,6 +320,6 @@ Nothing is left behind afterwards. The function's log group, `/aws/lambda/STACK_
 If you already ran `sam delete` and the stack is in `DELETE_FAILED`, that is recoverable: run the script as above and delete again.
 
 ----
-Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 SPDX-License-Identifier: MIT-0

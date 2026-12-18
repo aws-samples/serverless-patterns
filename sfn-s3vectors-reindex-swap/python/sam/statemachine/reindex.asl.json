@@ -77,7 +77,7 @@
             },
             "Retry": [
               {
-                "Comment": "S3 Vectors answers 429 TooManyRequestsException when a rate limit is crossed. Bedrock throttles separately.",
+                "Comment": "Lambda-side faults only: invoking the function was the thing that failed. The 429 TooManyRequestsException that S3 Vectors returns when a write limit is crossed, and Bedrock throttling, are both retried by botocore inside the function, so they never surface here.",
                 "ErrorEquals": [
                   "Lambda.TooManyRequestsException",
                   "Lambda.ServiceException",
@@ -114,12 +114,12 @@
     },
 
     "WasAnythingWritten": {
-      "Comment": "An empty source prefix produces zero batches and a successful Map. Promoting then would point readers at an empty index, so it is treated as a failure.",
+      "Comment": "Counts vectors, not batches. A prefix holding nothing but the zero-byte object a console 'folder' creates still produces a batch, and the function skips that object, so a batch having run does not mean anything was written. This single state uses JSONata for $sum; the rest of the workflow stays on JSONPath.",
+      "QueryLanguage": "JSONata",
       "Type": "Choice",
       "Choices": [
         {
-          "Variable": "$.batches[0]",
-          "IsPresent": true,
+          "Condition": "{% $sum($states.input.batches.written) > 0 %}",
           "Next": "PromotePointer"
         }
       ],
@@ -137,6 +137,27 @@
         "Overwrite": true
       },
       "ResultPath": null,
+      "Retry": [
+        {
+          "Comment": "Writing the same value with Overwrite is idempotent, so retrying is always safe. Without this, a throttled PutParameter would end the run with a complete new index that nothing points at.",
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "Comment": "The pointer never moved, so the new index is the thing to remove.",
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "DiscardNewIndex"
+        }
+      ],
       "Next": "HadPreviousIndex"
     },
 
@@ -153,7 +174,7 @@
     },
 
     "RetireOldIndex": {
-      "Comment": "Deleted only after the pointer has moved. An index left behind would keep costing storage.",
+      "Comment": "Deleted only after the pointer has moved. There is no Catch here on purpose: by this point the rebuild has succeeded and readers are on the new index, so the run must not be rolled back. A delete that fails every retry fails the execution instead, because the pointer no longer names this index and nothing else will ever come back for it.",
       "Type": "Task",
       "Resource": "arn:aws:states:::aws-sdk:s3vectors:deleteIndex",
       "Parameters": {
@@ -161,6 +182,17 @@
         "IndexName.$": "$.previousIndex"
       },
       "ResultPath": null,
+      "Retry": [
+        {
+          "Comment": "Deleting an index that is already gone succeeds, so retrying is safe.",
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2
+        }
+      ],
       "Next": "Rebuilt"
     },
 
