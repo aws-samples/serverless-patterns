@@ -17,7 +17,7 @@ run "route_authorization" {
       aws_apigatewayv2_route.protected.route_key == "GET /protected" &&
       aws_apigatewayv2_route.protected.authorization_type == "JWT" &&
       aws_apigatewayv2_route.protected.authorizer_id == aws_apigatewayv2_authorizer.cognito.id &&
-      contains(aws_apigatewayv2_route.protected.authorization_scopes, "aws.cognito.signin.user.admin") &&
+      toset(aws_apigatewayv2_route.protected.authorization_scopes) == toset(["aws.cognito.signin.user.admin"]) &&
       aws_apigatewayv2_route.protected.target == "integrations/${aws_apigatewayv2_integration.handlers["protected"].id}"
     )
     error_message = "The protected route must require a Cognito access token and target its own handler."
@@ -36,8 +36,10 @@ run "route_authorization" {
     condition = (
       aws_apigatewayv2_authorizer.cognito.jwt_configuration[0].issuer == "https://${aws_cognito_user_pool.example.endpoint}" &&
       one(aws_apigatewayv2_authorizer.cognito.jwt_configuration[0].audience) == aws_cognito_user_pool_client.example.id &&
-      aws_cognito_user_pool.example.admin_create_user_config[0].allow_admin_create_user_only
+      aws_cognito_user_pool.example.admin_create_user_config[0].allow_admin_create_user_only &&
+      !aws_cognito_user_pool_client.example.generate_secret &&
+      contains(aws_cognito_user_pool_client.example.explicit_auth_flows, "ALLOW_USER_PASSWORD_AUTH")
     )
-    error_message = "The authorizer must trust the sample pool and app client, and the pool must restrict user creation to administrators."
+    error_message = "The authorizer must trust the sample pool and app client, which supports the documented sign-in. Only administrators may create users."
   }
 }
