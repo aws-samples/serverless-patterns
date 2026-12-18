@@ -1,0 +1,54 @@
+{
+  "title": "AWS Lambda Web Functions with private Amazon VPC egress",
+  "description": "Use Terraform and a Lambda network connector to reach private HTTP resources in an Amazon VPC from a Lambda Web Function.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "patternGroup": "lambda-web-vpc",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Terraform attaches a versioned Lambda network connector to a Lambda Web Function revision, so outbound traffic goes through two private subnets in an existing VPC.",
+      "The Web Function uses a regional HTTPS endpoint with IAM authentication. The Node.js app can probe a private HTTP target and display its status and a response snippet."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "AWS Lambda Web Functions networking",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html"
+      },
+      {
+        "text": "Lambda Web Function endpoint access control",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/web-functions-endpoint-access-control.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Supply the VPC ID and two private subnet IDs in different Availability Zones. Run <code>terraform init</code>, review <code>terraform plan</code>, and run <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Send a SigV4-signed request to the endpoint URL from Terraform outputs. With a private HTTP target configured, verify its status and response snippet on the returned page."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> to delete the Web Function, network connector, and supporting resources created by the example."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matthew Enarle",
+      "bio": "AWS Community Builder in Serverless.",
+      "github": "mattenarle10"
+    }
+  ]
+}
