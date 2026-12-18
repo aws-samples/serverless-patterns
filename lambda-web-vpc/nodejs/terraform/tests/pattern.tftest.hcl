@@ -85,6 +85,25 @@ run "pins_the_web_function_connector" {
     )
     error_message = "The connector and app need separate roles and an IAM-authenticated regional endpoint with the sample caps."
   }
+
+  assert {
+    condition = [
+      for statement in jsondecode(aws_s3_bucket_policy.code.policy).Statement : statement
+      if statement.Effect == "Deny"
+      ] == [{
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = [aws_s3_bucket.code.arn, "${aws_s3_bucket.code.arn}/*"]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport"       = "false"
+            "aws:PrincipalIsAWSService" = "false"
+          }
+        }
+    }]
+    error_message = "The code bucket and its objects must require HTTPS for non-service principals."
+  }
 }
 
 run "supports_dual_stack_with_a_supplied_security_group" {
@@ -137,4 +156,14 @@ run "rejects_subnets_from_another_vpc" {
   }
 
   expect_failures = [aws_lambdacore_network_connector.app]
+}
+
+run "rejects_empty_region" {
+  command = plan
+
+  variables {
+    aws_region = ""
+  }
+
+  expect_failures = [var.aws_region]
 }

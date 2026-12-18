@@ -40,15 +40,25 @@ The Web Function, connector, deployment bucket, and logs can incur AWS charges.
 
 ## How it works
 
-The network connector creates interfaces in the supplied subnets. The Web Function revision pins a connector version and sends outbound traffic through those interfaces. The connector operator role manages the network interfaces, and the function's execution role can write to the example's log groups. The app code is stored as a versioned object in S3.
+The network connector creates interfaces in the supplied subnets. The Web Function revision pins a connector version and sends outbound traffic through those interfaces. The connector operator role manages the network interfaces, and the function's execution role can write to the example's log groups. The app code is stored as a versioned object in Amazon S3. The bucket policy requires HTTPS for non-service principals.
 
 The `HomeRegion` endpoint listens on a Lambda-managed HTTPS address reachable from the internet. `IamAuth` limits who can invoke it. The connector changes the function's outbound route. [AWS networking guidance](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html)
 
 ## Testing
 
+Run the local Terraform tests from this folder. The tests use a mock AWS provider and require no AWS credentials or deployed resources.
+
+```bash
+terraform init
+terraform test
+```
+
+After deploying the example, test the endpoint and private target.
+
 1. Set `AWS_REGION` to the deployment Region and get the endpoint URL. An unsigned request should return `403`.
 
    ```bash
+   : "${AWS_REGION:?Set AWS_REGION}"
    url=$(terraform output -raw endpoint_url)
    curl -sS -o /dev/null -w '%{http_code}\n' "$url/"
    ```
@@ -61,7 +71,7 @@ The `HomeRegion` endpoint listens on a Lambda-managed HTTPS address reachable fr
        "user = " + ([.AccessKeyId, .SecretAccessKey] | join(":") | @json),
        (select(.SessionToken != null) | "header = " + ("X-Amz-Security-Token: " + .SessionToken | @json))
      ' |
-     curl -fsS --config - --aws-sigv4 "aws:amz:${AWS_REGION}:lambda" \
+     curl -fsS --config - --aws-sigv4 "aws:amz:${AWS_REGION:?Set AWS_REGION}:lambda" \
        -H 'X-Amz-Content-Sha256: UNSIGNED-PAYLOAD' "$url/" > response.html
    ```
 
@@ -79,5 +89,7 @@ terraform state list
 The state list should be empty.
 
 ----
+
+Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 SPDX-License-Identifier: MIT-0
