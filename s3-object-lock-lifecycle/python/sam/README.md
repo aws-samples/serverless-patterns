@@ -321,6 +321,6 @@ If the first `sam delete` already ran and left the stack in `DELETE_FAILED`, tha
 If you deployed with `RetentionMode: COMPLIANCE`, the script cannot help and neither can anyone else. It reports those versions and their retain-until dates, and the bucket cannot be emptied until the last of them passes.
 
 ----
-Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 SPDX-License-Identifier: MIT-0
