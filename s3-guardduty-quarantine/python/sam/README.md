@@ -258,6 +258,6 @@ Anything still in the quarantine bucket failed a scan or was never cleared, so l
 Nothing is left behind afterwards. The function's log group, `/aws/lambda/STACK_NAME-promote`, is declared in the template rather than created implicitly by Lambda, so it is deleted with the stack instead of lingering with your log data in it. The audit table and the failure queue go the same way, so export anything you want to keep first.
 
 ----
-Copyright 2025 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 SPDX-License-Identifier: MIT-0
