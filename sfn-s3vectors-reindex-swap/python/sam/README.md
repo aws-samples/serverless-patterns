@@ -10,7 +10,7 @@ Important: this application uses various AWS services and there are costs associ
 
 **Two things to know before you deploy.**
 
-1. Read the [Cleanup](#cleanup) section. Each run creates its index with the S3 Vectors API rather than CloudFormation, so the index is not a stack resource and `sam delete` cannot remove the vector bucket while one exists. A `tools/cleanup.py` script is included.
+1. Read the [Cleanup](#cleanup) section. Each run creates its index with the S3 Vectors API rather than AWS CloudFormation, so the index is not a stack resource and `sam delete` cannot remove the vector bucket while one exists. A `tools/cleanup.py` script is included.
 2. `ScheduleState` defaults to `ENABLED`, which means the stack re-embeds every document every night and bills Amazon Bedrock for it until you delete the stack. Deploy with `ScheduleState=DISABLED` while you evaluate the pattern and start runs by hand.
 
 ## Requirements
@@ -19,7 +19,7 @@ Important: this application uses various AWS services and there are costs associ
 * [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html) installed and configured
 * [Git Installed](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)
 * [AWS Serverless Application Model](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-install.html) (AWS SAM) installed
-* Python 3 installed, or Docker or Finch for `sam build --use-container`. The Lambda function has no dependencies, so the build needs nothing beyond a working Python 3 and pip.
+* Python 3 installed, or Docker or Finch for `sam build --use-container`. The AWS Lambda function has no dependencies, so the build needs nothing beyond a working Python 3 and pip.
 * To run `tools/cleanup.py` on your own machine: `pip install -r tools/requirements.txt`. That floor is `boto3>=1.39.0`, the first release with an `s3vectors` client; earlier versions raise `UnknownServiceError`. The function itself relies on the boto3 bundled with the Lambda Python runtime, which is well past that floor, and it logs the version it found at cold start.
 * Access to `amazon.titan-embed-text-v2:0` in Amazon Bedrock, in the Region you deploy to. Check with `aws bedrock list-foundation-models --query "modelSummaries[?contains(modelId,'titan-embed-text')].modelId"`.
 * A Region where S3 Vectors is available.
