@@ -22,7 +22,7 @@ The sample endpoint is public, including its CPU-work route. Use it for a dispos
 2. Set `AWS_REGION` to a supported Region. Set a unique name, then initialize Terraform, review the plan, and apply it.
 
    ```bash
-   export TF_VAR_aws_region="$AWS_REGION"
+   export TF_VAR_aws_region="${AWS_REGION:?Set AWS_REGION}"
    export TF_VAR_name="web-sse-$(openssl rand -hex 4)"
    terraform init
    terraform plan
@@ -31,11 +31,20 @@ The sample endpoint is public, including its CPU-work route. Use it for a dispos
 
 ## How it works
 
-Terraform archives the Node.js server and its HTML dashboard, uploads the archive to a versioned S3 bucket, and pins that version to a Web Function revision. The regional endpoint follows the latest active revision. The HTTPS endpoint uses `ApplicationManaged` so the browser can connect with `EventSource`.
+Terraform archives the Node.js server and its HTML dashboard, uploads the archive to a versioned Amazon S3 bucket, and pins that version to a Web Function revision. The bucket policy requires HTTPS for non-service principals. The regional endpoint follows the latest active revision. The HTTPS endpoint uses `ApplicationManaged` so the browser can connect with `EventSource`.
 
 Open `/` to see the dashboard. Its `EventSource` connects to `/api/events`, which sends a metrics snapshot on connection and then about every two seconds. The app measures its own uptime, CPU time, memory, and active connections. The revision allows a request to stay open for up to 900 seconds, after which the browser can reconnect. [AWS streaming behavior](https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html)
 
 ## Testing
+
+Run the local Terraform tests from this folder. The tests use a mock AWS provider and require no AWS credentials or deployed resources.
+
+```bash
+terraform init
+terraform test
+```
+
+After deploying the example, verify the live dashboard and stream.
 
 1. Read the endpoint URL and open it in your browser. Check that the metrics update without refreshing the page.
 
@@ -68,5 +77,7 @@ terraform state list
 The state list should be empty.
 
 ----
+
+Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 SPDX-License-Identifier: MIT-0

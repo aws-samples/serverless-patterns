@@ -32,8 +32,40 @@ run "keeps_the_browser_stream_open" {
     condition = (
       one(aws_s3_bucket_versioning.code.versioning_configuration).status == "Enabled" &&
       one(one(one(aws_lambdaweb_function_revision.app.build_config).code_config).s3_object).version_id == aws_s3_object.package.version_id &&
-      jsondecode(aws_s3_bucket_policy.code.policy).Statement[0].Condition.ArnLike["aws:SourceArn"] == "${aws_lambdaweb_function.app.arn}/revision/*"
+      one([
+        for statement in jsondecode(aws_s3_bucket_policy.code.policy).Statement : statement
+        if statement.Effect == "Allow"
+      ]).Condition.ArnLike["aws:SourceArn"] == "${aws_lambdaweb_function.app.arn}/revision/*"
     )
     error_message = "The revision must pin the versioned package, and only this function's revisions should get Lambda service access to it."
   }
+
+  assert {
+    condition = [
+      for statement in jsondecode(aws_s3_bucket_policy.code.policy).Statement : statement
+      if statement.Effect == "Deny"
+      ] == [{
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = [aws_s3_bucket.code.arn, "${aws_s3_bucket.code.arn}/*"]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport"       = "false"
+            "aws:PrincipalIsAWSService" = "false"
+          }
+        }
+    }]
+    error_message = "The code bucket and its objects must require HTTPS for non-service principals."
+  }
+}
+
+run "rejects_empty_region" {
+  command = plan
+
+  variables {
+    aws_region = ""
+  }
+
+  expect_failures = [var.aws_region]
 }
