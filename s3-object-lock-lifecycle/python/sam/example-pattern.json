@@ -1,0 +1,72 @@
+{
+  "title": "Amazon S3 Object Lock legal holds and per-prefix retention with AWS Lambda",
+  "description": "Give each Amazon S3 prefix its own Object Lock retention period, place a legal hold on one, and tier each with S3 Lifecycle. Retention is only extended, never shortened.",
+  "language": "Python",
+  "level": "300",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "A bucket's Object Lock default retention is a single mode and a single duration for the whole bucket, so it cannot say \"operational logs keep for a day, financial records for a month, litigation case files until a lawyer says otherwise\". This pattern keeps that bucket default as a floor and raises the retain-until date per prefix, which is the part teams usually end up writing themselves.",
+      "The stack creates one versioned bucket with Object Lock turned on, which can only be done at bucket creation and requires versioning. The bucket default retention is short and Amazon S3 applies it synchronously on PUT, so no object is ever unprotected even if the function below never runs. Amazon EventBridge receives the bucket's Object Created events and invokes an AWS Lambda function, which matches the object key against a prefix-to-days map, calls PutObjectRetention to extend the retain-until date, and calls PutObjectLegalHold on the prefixes configured to need one. Longest prefix match wins, so records/tax/ can outrank records/, and a key matching nothing keeps the bucket default rather than a guessed period.",
+      "The function can only lengthen protection. It is granted PutObjectRetention and PutObjectLegalHold but deliberately not s3:BypassGovernanceRetention or any delete action, so it cannot weaken a lock it previously applied. It is also idempotent: the retain-until date comes from the object's creation time rather than the current clock, so a duplicate delivery recomputes the same date, finds the existing retention already covers it, and makes no API call. Using \"now\" would push the date further out on every retry.",
+      "S3 Lifecycle then tiers each prefix on its own schedule, and this is the interaction worth understanding. Lifecycle keeps running on protected objects, including transitions and placing delete markers, but a locked object version cannot be deleted by a lifecycle expiration rule. A NoncurrentVersionExpiration rule on a locked prefix does not fail loudly, it simply does not remove the bytes until the lock is gone. The case-files prefix therefore carries no expiration rule at all, because a legal hold has no end date and a rule that can never fire only misleads. Retention and legal holds are independent: a hold outlives the retention period and survives a governance-mode bypass, which is what makes it the right tool when the end date is unknown.",
+      "Because EventBridge invokes the function asynchronously, an event that fails every retry would be dropped silently, leaving the object with only the floor retention rather than the period its prefix calls for. That is a quiet compliance gap, so the function has an on-failure destination: after two retries the invocation record and the original event go to an Amazon SQS queue, and a healthy stack leaves it empty.",
+      "Object Lock doing its job is also why the stack will not delete on its own: CloudFormation cannot remove a bucket holding objects, and those objects are locked. The included tools/release_locks.py turns legal holds off and deletes every version with the governance bypass, and changes nothing unless you pass --confirm."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Locking objects with S3 Object Lock",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html"
+      },
+      {
+        "text": "Object Lock considerations, including how S3 Lifecycle behaves on locked objects",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html"
+      },
+      {
+        "text": "Configuring S3 Object Lock, and setting or removing a legal hold",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-configure.html"
+      },
+      {
+        "text": "Managing the lifecycle of objects",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html"
+      },
+      {
+        "text": "Using EventBridge with Amazon S3, and the Object Created event format",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/ev-events.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Empty the locked bucket: <code>python3 tools/release_locks.py --bucket BUCKET_NAME --confirm</code>.",
+      "Delete the stack: <code>sam delete</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Ifeanyi O.",
+      "bio": "Developer Experience Engineer at AWS",
+      "linkedin": "ifeanyi-otuonye",
+      "twitter": "ifeanyi_otuonye",
+      "github": "rextheking"
+    }
+  ]
+}

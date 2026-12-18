@@ -1,0 +1,230 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Amazon S3 Object Lock with a different retention period per prefix, a legal hold on
+  one prefix, and S3 Lifecycle rules that tier each prefix on its own schedule. The
+  bucket default retention is the floor; a Lambda function extends it per prefix.
+
+Parameters:
+  FloorRetentionDays:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    Description: >
+      Bucket default retention, in days, applied by Amazon S3 at PUT before any
+      function runs. Every object gets at least this much protection, so a failed
+      invocation cannot leave an object unprotected. Keep it at or below the
+      shortest per-prefix period.
+
+  LogsRetentionDays:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    Description: Retention, in days, for objects under the logs/ prefix.
+
+  RecordsRetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: Retention, in days, for objects under the records/ prefix.
+
+  CaseFilesRetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: >
+      Retention, in days, for objects under the case-files/ prefix. These objects
+      also get a legal hold, which outlives this period.
+
+  RetentionMode:
+    Type: String
+    Default: GOVERNANCE
+    AllowedValues:
+      - GOVERNANCE
+      - COMPLIANCE
+    Description: >
+      GOVERNANCE lets a principal holding s3:BypassGovernanceRetention delete a
+      locked version, which is what makes this stack removable. COMPLIANCE cannot
+      be bypassed by anyone, including the account root user, so a COMPLIANCE
+      bucket cannot be emptied or deleted until every retain-until date has
+      passed. Only choose COMPLIANCE if you intend that.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    MemorySize: 256
+    Timeout: 30
+
+Resources:
+  # Object Lock requires versioning, and can only be turned on at bucket creation.
+  # The Rule here is the bucket-wide default: one mode and one duration for every
+  # object, which is exactly the limitation the function below works around.
+  RecordsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      ObjectLockEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule:
+          DefaultRetention:
+            Mode: !Ref RetentionMode
+            Days: !Ref FloorRetentionDays
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      # Sends Object Created events to the default event bus for the rule below.
+      NotificationConfiguration:
+        EventBridgeConfiguration:
+          EventBridgeEnabled: true
+      LifecycleConfiguration:
+        Rules:
+          # Housekeeping for every prefix. Parts of a failed multipart upload are
+          # billed but invisible to a list, and Object Lock does not protect them.
+          - Id: abort-incomplete-multipart-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
+          # Logs: tier down, then stop being the current version after 90 days.
+          # On a versioned bucket, Expiration adds a delete marker and keeps the
+          # version. NoncurrentVersionExpiration is the rule that tries to delete
+          # bytes, and it is the one Object Lock blocks while a version is locked.
+          - Id: logs-tier-then-expire
+            Status: Enabled
+            Prefix: logs/
+            Transitions:
+              - StorageClass: STANDARD_IA
+                TransitionInDays: 30
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
+
+          # Records: tier twice and keep the current version indefinitely.
+          - Id: records-tier
+            Status: Enabled
+            Prefix: records/
+            Transitions:
+              - StorageClass: STANDARD_IA
+                TransitionInDays: 30
+              - StorageClass: GLACIER_IR
+                TransitionInDays: 90
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 365
+
+          # Case files: tier only. No expiration of any kind, because a legal hold
+          # has no end date and a rule that can never fire is a misleading rule.
+          - Id: case-files-tier
+            Status: Enabled
+            Prefix: case-files/
+            Transitions:
+              - StorageClass: STANDARD_IA
+                TransitionInDays: 30
+
+          # Sweep delete markers whose versions have all gone. Mutually exclusive
+          # with ExpirationInDays, so it needs its own rule.
+          - Id: remove-expired-delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
+  # Declared here rather than left to Lambda to create implicitly, so that
+  # deleting the stack also deletes the logs instead of leaving them behind.
+  ApplyRetentionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-apply-retention'
+      RetentionInDays: 7
+
+  # EventBridge invokes the function asynchronously, so an event that fails
+  # every retry is dropped. That would leave the object holding only the bucket
+  # default rather than the period its prefix calls for, which is a quiet
+  # compliance gap. Failed invocations land here instead.
+  RetentionFailureQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  ApplyRetentionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/apply_retention/
+      Handler: app.handler
+      Description: Extends Object Lock retention per prefix and places legal holds
+      LoggingConfig:
+        LogGroup: !Ref ApplyRetentionLogGroup
+      EventInvokeConfig:
+        # Two retries is the Lambda default for asynchronous invocation; stated
+        # here so the hand-off to the queue is explicit rather than implied.
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt RetentionFailureQueue.Arn
+      Environment:
+        Variables:
+          # Longest matching prefix wins, so records/tax/ could override records/.
+          PREFIX_RETENTION_DAYS: !Sub >-
+            {"logs/": ${LogsRetentionDays},
+             "records/": ${RecordsRetentionDays},
+             "case-files/": ${CaseFilesRetentionDays}}
+          LEGAL_HOLD_PREFIXES: case-files/
+          RETENTION_MODE: !Ref RetentionMode
+      Policies:
+        # Scoped to this bucket's objects. Note the absence of
+        # s3:BypassGovernanceRetention and s3:DeleteObject*: this function can
+        # lengthen protection and never weaken or remove it.
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObjectRetention
+                - s3:PutObjectRetention
+                - s3:GetObjectLegalHold
+                - s3:PutObjectLegalHold
+              Resource: !Sub '${RecordsBucket.Arn}/*'
+        # Lambda writes the failed invocation to the queue using this role.
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt RetentionFailureQueue.QueueName
+      Events:
+        ObjectCreated:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source:
+                - aws.s3
+              detail-type:
+                - Object Created
+              detail:
+                bucket:
+                  name:
+                    - !Ref RecordsBucket
+
+Outputs:
+  BucketName:
+    Description: Object Lock enabled bucket
+    Value: !Ref RecordsBucket
+
+  ApplyRetentionFunctionName:
+    Description: Function that extends retention per prefix
+    Value: !Ref ApplyRetentionFunction
+
+  ApplyRetentionLogGroupName:
+    Description: Log group for the retention function, deleted with the stack
+    Value: !Ref ApplyRetentionLogGroup
+
+  RetentionFailureQueueUrl:
+    Description: Failed asynchronous invocations land here. Should stay empty.
+    Value: !Ref RetentionFailureQueue
+
+  RetentionModeInUse:
+    Description: Retention mode applied to objects in this bucket
+    Value: !Ref RetentionMode

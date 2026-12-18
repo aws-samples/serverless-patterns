@@ -1,0 +1,9 @@
+# Only needed to run the unit tests and tools/release_locks.py on your own
+# machine. The Lambda function adds no dependencies, because boto3 ships with
+# the Python runtime.
+#
+# The Object Lock calls used here (GetObjectRetention, PutObjectRetention,
+# GetObjectLegalHold, PutObjectLegalHold, and BypassGovernanceRetention on
+# DeleteObject) have been in boto3 since Object Lock launched in 2018, so this
+# floor is a currently-supported baseline rather than a feature requirement.
+boto3>=1.34.0
