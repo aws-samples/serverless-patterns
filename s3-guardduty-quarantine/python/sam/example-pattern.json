@@ -40,6 +40,10 @@
       {
         "text": "Retaining records of asynchronous Lambda invocations",
         "link": "https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-retain-records.html"
+      },
+      {
+        "text": "guardduty-malware-s3, for turning Malware Protection on and notifying without acting on the result",
+        "link": "https://serverlessland.com/patterns/guardduty-malware-s3"
       }
     ]
   },

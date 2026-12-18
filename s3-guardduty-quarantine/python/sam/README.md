@@ -33,6 +33,10 @@ Important: this application uses various AWS services and there are costs associ
     ```
     cd serverless-patterns/s3-guardduty-quarantine/python/sam
     ```
+1. Build the function:
+    ```
+    sam build
+    ```
 1. From the command line, use AWS SAM to deploy the AWS resources for the pattern as specified in the template.yaml file:
     ```
     sam deploy --guided
@@ -53,7 +57,7 @@ The stack creates two buckets, a Malware Protection plan, one function and an au
 
 **The quarantine bucket** is where uploads go. It is versioned, for two reasons: the scan result names the exact version it read, and an overwrite cannot quietly replace something that is being investigated.
 
-**The Malware Protection plan** points GuardDuty at that bucket. GuardDuty manages its own EventBridge rule to learn about new objects, reads and scans each one, and publishes the result to the default event bus. With tagging enabled it also writes the verdict onto the object as a `GuardDutyMalwareScanStatus` tag.
+**The Malware Protection plan** points GuardDuty at that bucket. GuardDuty manages its own Amazon EventBridge rule to learn about new objects, reads and scans each one, and publishes the result to the default event bus. With tagging enabled it also writes the verdict onto the object as a `GuardDutyMalwareScanStatus` tag.
 
 **The function** is invoked by an EventBridge rule matching `GuardDuty Malware Protection Object Scan Result` for this stack's bucket. It decides what to do, then records what it saw.
 
