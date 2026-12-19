@@ -45,4 +45,33 @@ run "public_endpoint_with_scoped_ingestion" {
     )
     error_message = "The function must write only to the events table, read only the specified secret, and expire stored events."
   }
+
+  assert {
+    condition = [
+      for statement in jsondecode(aws_s3_bucket_policy.code.policy).Statement : statement
+      if statement.Effect == "Deny"
+      ] == [{
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = [aws_s3_bucket.code.arn, "${aws_s3_bucket.code.arn}/*"]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport"       = "false"
+            "aws:PrincipalIsAWSService" = "false"
+          }
+        }
+    }]
+    error_message = "The code bucket and its objects must require HTTPS for non-service principals."
+  }
+}
+
+run "rejects_empty_region" {
+  command = plan
+
+  variables {
+    aws_region = ""
+  }
+
+  expect_failures = [var.aws_region]
 }
