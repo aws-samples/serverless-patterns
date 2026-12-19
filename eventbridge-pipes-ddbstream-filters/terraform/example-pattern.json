@@ -1,6 +1,6 @@
 {
   "title": "Filter Amazon DynamoDB Streams with Amazon EventBridge Pipes",
-  "description": "Route inserts and updates from one DynamoDB stream to an EventBridge event bus using two filters.",
+  "description": "Route inserts and updates from one Amazon DynamoDB stream to an Amazon EventBridge event bus using two filters.",
   "language": "Integration",
   "level": "200",
   "framework": "Terraform",
@@ -30,7 +30,7 @@
   },
   "testing": {
     "text": [
-      "Insert, update, and delete an order. Verify that the observation queue receives only the insert and update events."
+      "Insert, update, and delete an order, then insert a second order. Verify that the observation queue receives two insert events and one update event, with no delete event."
     ]
   },
   "cleanup": {
