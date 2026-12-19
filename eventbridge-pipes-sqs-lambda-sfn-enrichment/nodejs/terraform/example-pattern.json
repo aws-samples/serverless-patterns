@@ -1,6 +1,6 @@
 {
   "title": "Amazon SQS to AWS Lambda with AWS Step Functions enrichment",
-  "description": "Use an Express workflow to enrich an SQS message from DynamoDB before invoking Lambda through EventBridge Pipes.",
+  "description": "Use an AWS Step Functions Express workflow to enrich an Amazon SQS message from Amazon DynamoDB before invoking AWS Lambda through Amazon EventBridge Pipes.",
   "language": "Node.js",
   "level": "200",
   "framework": "Terraform",
@@ -30,7 +30,7 @@
   },
   "testing": {
     "text": [
-      "Send a known order ID and verify the Lambda output. Run the workflow with an unknown ID and verify an empty result."
+      "Send a known order ID and verify the Lambda output. Verify that an unknown ID returns an empty result and does not invoke Lambda."
     ]
   },
   "cleanup": {
