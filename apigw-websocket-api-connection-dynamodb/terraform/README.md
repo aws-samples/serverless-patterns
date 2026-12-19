@@ -6,7 +6,7 @@ This Terraform pattern connects an Amazon API Gateway WebSocket API directly to 
 
 * An AWS account with access to create and delete the example's resources.
 * [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), with credentials and a Region configured.
-* [Terraform](https://developer.hashicorp.com/terraform/install), Git, and [wscat](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-how-to-call-websocket-api-wscat.html).
+* [Terraform](https://developer.hashicorp.com/terraform/install) 1.7 or later, Git, OpenSSL, and [wscat](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-how-to-call-websocket-api-wscat.html).
 
 ## Deployment Instructions
 
@@ -20,8 +20,9 @@ This Terraform pattern connects an Amazon API Gateway WebSocket API directly to 
 2. Choose a unique resource prefix and deploy.
 
    ```bash
-   export TF_VAR_name_prefix=websocket-dynamodb-demo
+   export TF_VAR_name_prefix="websocket-dynamodb-$(openssl rand -hex 4)"
    terraform init
+   terraform plan
    terraform apply
    ```
 
@@ -33,11 +34,22 @@ The example exposes an unauthenticated WebSocket handshake for the lifecycle tes
 
 ## Testing
 
+Run the local Terraform tests from this folder. They use a mock AWS provider and require no AWS credentials or deployed resources.
+
+```bash
+terraform init
+terraform test
+```
+
+After deployment, use the same AWS Region and credentials to test the WebSocket connection.
+
 1. Connect in one terminal and keep the connection open.
 
    ```bash
    wscat -c "$(terraform output -raw websocket_url)"
    ```
+
+   If the first connection fails immediately after deployment, wait briefly and retry.
 
 2. In a second terminal, run a strongly consistent scan of the sample table while the only test client is connected. Note its `connectionid.S` value and `ttl.N` value. The expiry should be about one day ahead of `date +%s`.
 
@@ -50,9 +62,16 @@ The example exposes an unauthenticated WebSocket handshake for the lifecycle tes
 
 ## Cleanup
 
-Use the same prefix and Region as the deployment and run `terraform destroy`.
+Use the same prefix, Region, and credentials as the deployment.
+
+```bash
+terraform destroy
+terraform state list
+```
+
+The state list should be empty.
 
 ----
-Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 SPDX-License-Identifier: MIT-0

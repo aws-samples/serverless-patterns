@@ -1,6 +1,6 @@
 {
   "title": "Track Amazon API Gateway WebSocket connections in Amazon DynamoDB",
-  "description": "Use direct AWS service integrations to add and remove connection IDs in DynamoDB as WebSocket clients connect and disconnect.",
+  "description": "Use direct AWS service integrations to add and remove connection IDs in Amazon DynamoDB as WebSocket clients connect and disconnect.",
   "language": "Integration",
   "level": "300",
   "framework": "Terraform",

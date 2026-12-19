@@ -10,14 +10,27 @@ mock_provider "aws" {
 run "tracks_connections" {
   assert {
     condition = (
+      toset(keys(aws_apigatewayv2_route.lifecycle)) == toset(["$connect", "$disconnect"]) &&
       endswith(aws_apigatewayv2_integration.lifecycle["$connect"].integration_uri, ":dynamodb:action/PutItem") &&
       endswith(aws_apigatewayv2_integration.lifecycle["$disconnect"].integration_uri, ":dynamodb:action/DeleteItem") &&
       alltrue([
         for key, route in aws_apigatewayv2_route.lifecycle :
-        route.target == "integrations/${aws_apigatewayv2_integration.lifecycle[key].id}"
+        route.authorization_type == "NONE" &&
+        route.target == "integrations/${aws_apigatewayv2_integration.lifecycle[key].id}" &&
+        aws_apigatewayv2_integration.lifecycle[key].integration_type == "AWS" &&
+        aws_apigatewayv2_integration.lifecycle[key].credentials_arn == aws_iam_role.integration.arn
       ])
     )
     error_message = "Each lifecycle route must use its corresponding direct DynamoDB integration."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role.integration.assume_role_policy).Statement == [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "apigateway.amazonaws.com" }
+    }]
+    error_message = "API Gateway must be able to assume the integration role using its service principal."
   }
 
   assert {
