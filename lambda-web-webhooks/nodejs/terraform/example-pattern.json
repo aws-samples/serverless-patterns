@@ -1,0 +1,52 @@
+{
+  "title": "Webhook ingestion on AWS Lambda Web Functions with Amazon DynamoDB",
+  "description": "Verify Stripe, GitHub, and generic webhook signatures, then store each event once in Amazon DynamoDB.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An AWS Lambda Web Function validates webhook signatures before conditionally writing events to Amazon DynamoDB. Each execution environment loads its signing keys from AWS Secrets Manager."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Lambda Web Functions endpoint access control",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/web-functions-endpoint-access-control.html"
+      },
+      {
+        "text": "Get a Secrets Manager secret using the JavaScript SDK",
+        "link": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/retrieving-secrets-javascript.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Install the production dependencies, set the deployment variables, then run <code>terraform init</code> and <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Follow the README to send a signed test event, replay it, and verify rejection of an invalid signature."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matt Enarle",
+      "bio": "AWS Community Builder in Serverless",
+      "github": "mattenarle10"
+    }
+  ]
+}
