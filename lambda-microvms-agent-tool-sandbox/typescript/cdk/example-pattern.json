@@ -1,0 +1,65 @@
+{
+  "title": "Per-run agent tool sandbox on AWS Lambda MicroVMs in TypeScript",
+  "description": "Run each agent tool call in its own Lambda MicroVM. Each run has a time limit, run-scoped credentials, a DNS allowlist, a cancel endpoint, and an audit event per side effect.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "A Lambda function URL that takes only SigV4-signed requests starts one AWS Lambda MicroVM for each run. The run's time limit is the MicroVM's maximum duration, and a cancel call stops it.",
+      "The function gets credentials from AWS STS with a session policy that can only write the run's audit events. It sends them with the tool call to the MicroVM. The tool server writes an audit event before and after each side effect.",
+      "The MicroVM reaches the network through a connector in a private subnet. A security group allows only HTTPS and DNS, and Amazon Route 53 Resolver DNS Firewall answers only for the allowed domains."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/sandbox-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "AWS Lambda MicroVMs",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/lambda-microvms.html?trk=37863b44-0fe3-41d9-aa9e-b9f93682a646&sc_channel=el"
+      },
+      {
+        "text": "Networking for Lambda MicroVMs",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/microvms-networking.html?trk=37863b44-0fe3-41d9-aa9e-b9f93682a646&sc_channel=el"
+      },
+      {
+        "text": "Route 53 Resolver DNS Firewall",
+        "link": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-dns-firewall.html?trk=37863b44-0fe3-41d9-aa9e-b9f93682a646&sc_channel=el"
+      },
+      {
+        "text": "Session policies in IAM",
+        "link": "https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies.html?trk=37863b44-0fe3-41d9-aa9e-b9f93682a646&sc_channel=el#policies_session"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "If you have never used the AWS CDK in this account and Region, run <code>npx cdk bootstrap</code> once.",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "Run <code>npm test</code>. It needs no AWS account.",
+      "Start a run with a signed request, then read it and check for FINISHED and its audit events. The README has the commands."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack with the AWS CDK destroy command, then check that the stack is gone."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Chase Grainger",
+      "bio": "Chase is a Developer Experience Engineer at Amazon Web Services (AWS) based in NYC.",
+      "linkedin": "chase-grainger"
+    }
+  ]
+}
