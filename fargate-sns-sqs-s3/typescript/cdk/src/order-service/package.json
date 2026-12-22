@@ -1,0 +1,10 @@
+{
+  "name": "order-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "eventing-framework": "2.1.0",
+    "express": "^5.3.0"
+  }
+}
