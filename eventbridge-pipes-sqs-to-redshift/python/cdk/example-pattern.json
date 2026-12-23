@@ -1,0 +1,66 @@
+{
+  "title": "Amazon SQS to Amazon Redshift using Amazon EventBridge Pipes",
+  "description": "Send messages from an Amazon SQS queue to an Amazon Redshift cluster using Amazon EventBridge Pipes.",
+  "language": "Python",
+  "level": "200",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "The solution creates an Amazon SQS queue, an Amazon Redshift cluster, an AWS Step Functions Express workflow, and an Amazon EventBridge pipe that connects them.",
+      "The pipe's enrichment step calls the Express workflow, which Base64 encodes each message and returns a fixed INSERT statement. The pipe runs it with the Redshift Data API as a database user that can only insert, so message contents are always stored as data."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "amazon_sqs_integration_with_redshift/amazon_sqs_integration_with_redshift.py"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "EventBridge Pipes Documentation",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-source.html"
+      },
+      {
+        "text": "Amazon EventBridge Pipes with SQS ",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-sqs.html"
+      },
+      {
+        "text": "Amazon Redshift Data API ",
+        "link": "https://docs.aws.amazon.com/redshift/latest/mgmt/data-api-calling-event-bridge.html"
+      },
+      {
+        "text": "Video explaining EventBridge Pipes",
+        "link": "https://www.youtube.com/watch?v=xXGXCOc3cBs&t=1037s"
+      },
+      {
+        "text": "Learn more about event-driven architecture",
+        "link": "https://serverlessland.com/event-driven-architecture"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "cdk deploy"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the README in the Github repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>cdk destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Rajat Palod",
+      "bio": "Rajat is a Technical Account Manager at AWS and Serverless enthusiast.",
+      "image": "https://i.postimg.cc/RFNfR83F/Rajat.jpg",
+      "linkedin": "rajatpalod"
+    }
+  ]
+}

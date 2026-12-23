@@ -1,0 +1,57 @@
+{
+  "title": "Resizing images uploaded to Amazon S3 with AWS Lambda (Node.js)",
+  "description": "Create a Lambda function that resizes images uploaded to S3.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "The AWS SAM template deploys an AWS Lambda function, two Amazon S3 buckets, an SQS queue for uploads it could not resize, and the IAM resources required to run the application. The Lambda function consumes <code>ObjectCreated</code> events from the source bucket, reads the image metadata with sharp, and writes a thumbnail to the destination bucket with that metadata stored on the new object.",
+      "The thumbnail key is built from the source key, the width and the source ETag. Amazon S3 delivers event notifications at least once, so the function checks for that key first and skips an upload it has already resized."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "headline": "Additional resources",
+    "bullets": [
+      {
+        "text": "Tutorial: Using AWS Lambda with Amazon S3",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/with-s3-example.html"
+      },
+      {
+        "text": "Blog Series: Building scalable serverless applications with Amazon S3 and AWS Lambda.",
+        "link": "https://aws.amazon.com/blogs/compute/building-scalable-serverless-applications-with-amazon-s3-and-aws-lambda/"
+      },
+      {
+        "text": "sharp: installation notes for AWS Lambda",
+        "link": "https://sharp.pixelplumbing.com/install/#aws-lambda"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "headline": "Testing",
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "headline": "Cleanup",
+    "text": [
+      "1. Delete the stack: <code>sam delete --stack-name STACK_NAME</code>.",
+      "2. Confirm the stack has been deleted: <code>aws cloudformation list-stacks --query \"StackSummaries[?contains(StackName,'STACK_NAME')].StackStatus\"</code>"
+    ]
+  },
+  "contributors": [
+    "content/contributors/benjamin-smith.json"
+  ]
+}
