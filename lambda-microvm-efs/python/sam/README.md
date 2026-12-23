@@ -6,18 +6,18 @@ POSIX file tree over NFS 4.1. Many MicroVMs mount the same file system at once, 
 each other's writes immediately, and the data outlives every one of them. The MicroVM
 reaches the file system through a VPC egress network connector.
 
-Learn more about this pattern at Serverless Land Patterns: https://serverlessland.com/patterns/lambda-microvm-efs
+Learn more about this pattern at Serverless Land Patterns: https://serverlessland.com/patterns/lambda-microvm-efs-python-sam
 
 Important: this application uses various AWS services and there are costs associated with these services after the Free Tier usage — please see the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. You are responsible for any AWS costs incurred. No warranty is implied in this example.
 
 ## Requirements
 
 * [Create an AWS account](https://portal.aws.amazon.com/gp/aws/developer/registration/index.html) if you do not already have one and log in. The IAM user that you use must have sufficient permissions to make necessary AWS service calls and manage AWS resources.
-* **A region where AWS Lambda MicroVMs is available.** Lambda MicroVMs (and the `AWS::Lambda::MicrovmImage` / `AWS::Lambda::NetworkConnector` resources this pattern uses) are offered only in a subset of AWS Regions, and the service is still expanding. The examples below use `us-west-2`; if you deploy to a Region where the service is not yet available the stack fails at the MicroVM image/connector resources. Check the current list in the [Lambda MicroVMs documentation](https://docs.aws.amazon.com/lambda/) before choosing a Region.
+* **A region where AWS Lambda MicroVMs is available.** Lambda MicroVMs (and the `AWS::Lambda::MicrovmImage` / `AWS::Lambda::NetworkConnector` resources this pattern uses) are offered only in a subset of AWS Regions, and the service is still expanding. The examples below use `us-west-2`; if you deploy to a Region where the service is not yet available the stack fails at the MicroVM image/connector resources. Check the current list in the [Lambda MicroVMs documentation](https://docs.aws.amazon.com/lambda/latest/dg/microvms.html) before choosing a Region.
 * [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html) **v2.35.0 or newer**, installed and configured. Check with `aws --version` and [upgrade](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) if needed.
 * [Git Installed](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)
 * [AWS Serverless Application Model](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-install.html) (AWS SAM) installed
-* `python3` and `zip` on your `PATH`
+* `python3`, `zip` and `curl` on your `PATH`
 
 ## Deployment Instructions
 
@@ -30,10 +30,10 @@ Important: this application uses various AWS services and there are costs associ
 2. Change directory to the pattern directory:
 
     ```
-    cd lambda-microvm-efs
+    cd serverless-patterns/lambda-microvm-efs/python/sam
     ```
 
-3. Upload the MicroVM application artifact (the zipped `Dockerfile` + `app.py`) to an S3 bucket in your region. The image build reads this zip, so it must exist **before** you deploy. The helper creates the bucket if it does not exist:
+3. Upload the MicroVM application artifact (the zipped `Dockerfile` + `app.py`) to an Amazon S3 bucket in your Region. The image build reads this zip, so it must exist **before** you deploy. The helper creates the bucket if it does not exist:
 
     ```
     ./src/run.sh package <your-artifact-bucket>
@@ -137,7 +137,7 @@ Two details in `app.py` are worth copying into your own code:
 * **Detect the mount by reading `/proc/self/mounts`, never with `stat()`.** `stat()` on a stale NFS mount can return `ENOTCONN` or block indefinitely. Note also that `findmnt -T <path>` is *not* a valid check: it falls back to the mount point of the filesystem *containing* the path, so on an unmounted directory it reports `/` and exits 0 — i.e. it claims "mounted" forever.
 * **Wait for the mount to carry I/O, not merely to appear.** amazon-efs-utils registers the mountpoint a few seconds before the efs-proxy TLS tunnel is actually passing data. `mount_efs()` does a write/read/delete round trip and only reports success once that works, so a write issued immediately after `run` cannot be lost.
 
-**What CloudFormation provisions** (`template.yaml`): the `EFS::FileSystem` (elastic throughput, encrypted), the `EFS::MountTarget` and `EFS::AccessPoint`, the NFS security group, the `Lambda::NetworkConnector` (VPC egress), the IAM roles (one combined build + execution role, the connector-operator role), the CloudWatch log group, and the `Lambda::MicrovmImage`.
+**What AWS CloudFormation provisions** (`template.yaml`): the `EFS::FileSystem` (elastic throughput, encrypted), the `EFS::MountTarget` and `EFS::AccessPoint`, the NFS security group, the `Lambda::NetworkConnector` (VPC egress), the IAM roles (one combined build + execution role, the connector-operator role), the Amazon CloudWatch log group, and the `Lambda::MicrovmImage`.
 
 **What the `src/run.sh` helper does** (data-plane operations with no CloudFormation resource): `package` zips and uploads the app artifact; `run` calls `RunMicrovm`, mints an auth token, and waits for the mount; `prove` launches a second MicroVM to demonstrate sharing; `bench` measures throughput.
 
@@ -161,7 +161,18 @@ After `./src/run.sh run <stack-name>` returns the `GET /` JSON with `"mounted": 
 
 This writes a file from the first MicroVM, launches a **second** MicroVM with its own independent mount, reads the same path back through it, and asserts the bytes match. There is no export step and no sync lag: the second VM sees the data because it is the same file system, not a copy of one. It then prints `/shared-log`, a single append-only file on EFS carrying one line per MicroVM that has ever mounted it — including VMs that have since been terminated. The second VM is terminated automatically when `prove` finishes.
 
-You can also drive the app directly with the endpoint and an auth token:
+You can also drive the app directly with the endpoint and an auth token. `run` saves the MicroVM ID and endpoint in `.run-state.<region>.env` in the pattern folder (the folder's `.gitignore` keeps it out of git). Load them and get a token that is valid for 30 minutes:
+
+```
+source .run-state.us-west-2.env
+TOKEN=$(aws lambda-microvms create-microvm-auth-token --region us-west-2 \
+  --microvm-identifier "$MVM_ID" --expiration-in-minutes 30 \
+  --allowed-ports '[{"port":8080}]' \
+  --query 'authToken."X-aws-proxy-auth"' --output text)
+echo "endpoint: $MVM_ENDPOINT"
+```
+
+Then use `$MVM_ENDPOINT` as `<endpoint>` and `$TOKEN` as `<token>`:
 
 ```
 # List the mounted tree
@@ -235,6 +246,6 @@ Note that arm64 is required: `CpuConfigurations.Architecture` accepts only `ARM_
     ```
 
 ----
-SPDX-License-Identifier: MIT-0
-
 Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
+SPDX-License-Identifier: MIT-0

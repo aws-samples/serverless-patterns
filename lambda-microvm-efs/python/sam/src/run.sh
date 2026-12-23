@@ -20,12 +20,13 @@
 #   ./src/run.sh bench <stack-name> [seconds] [streams]
 #   ./src/run.sh terminate <stack-name>
 #
-# REGION defaults to us-west-2 (override with REGION=...). Credentials come from
-# the usual AWS chain (AWS_PROFILE / env / instance role).
+# REGION defaults to AWS_REGION, then the AWS CLI's configured Region, then
+# us-west-2 (override with REGION=...). Credentials come from the usual AWS chain
+# (AWS_PROFILE / env / instance role).
 
 set -euo pipefail
 
-: "${REGION:=us-west-2}"
+: "${REGION:=${AWS_REGION:-$(aws configure get region 2>/dev/null || echo us-west-2)}}"
 : "${APP_PORT:=8080}"
 
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -159,6 +160,11 @@ package() {
 # ── run: launch a MicroVM from the stack's image and mount EFS ───────────────
 run() {
   local stack="${1:?usage: run.sh run <stack-name>}"
+  # Refuse to overwrite the state of a MicroVM that is still tracked, or that VM
+  # would keep running with nothing left to terminate it.
+  if [[ -f "$STATE_FILE" ]]; then
+    die "a MicroVM from an earlier run is still tracked in $STATE_FILE; run './src/run.sh terminate $stack' first"
+  fi
   load_stack_outputs "$stack"
   [[ -n "${OUT_ImageArn:-}" && "$OUT_ImageArn" != "None" ]] \
     || die "stack '$stack' has no ImageArn output"
@@ -221,9 +227,11 @@ prove() {
   read -r id2 ep2 < <(launch_microvm "$payload")
   log "VM #2 microvmId=$id2"
 
-  # Always clean up VM #2, even if the read below fails.
+  # Always clean up VM #2, even if the read below fails. prove is the last thing
+  # the script does, so an EXIT trap fires on success and on die (bash does not
+  # run RETURN traps when die calls exit).
   # shellcheck disable=SC2064
-  trap "log 'terminating VM #2 ($id2)'; aws lambda-microvms terminate-microvm --microvm-identifier '$id2' --region '$REGION' >/dev/null 2>&1 || true" RETURN
+  trap "log 'terminating VM #2 ($id2)'; aws lambda-microvms terminate-microvm --microvm-identifier '$id2' --region '$REGION' >/dev/null 2>&1 || true" EXIT
 
   local token2; token2=$(mint_token "$id2")
   wait_for_200 "https://${ep2}/" "$token2" /dev/null 40 2 5 >/dev/null || true

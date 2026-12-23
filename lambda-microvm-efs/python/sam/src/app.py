@@ -140,7 +140,7 @@ def _mount_usable(timeout: int = 5) -> bool:
     probe = f"{MOUNT_PATH}/.efs-readycheck-{secrets.token_hex(4)}"
     try:
         res = subprocess.run(
-            ["sh", "-c", f'echo ready > "{probe}" && cat "{probe}" >/dev/null && rm -f "{probe}"'],
+            ["sh", "-c", 'echo ready > "$1" && cat "$1" >/dev/null && rm -f "$1"', "sh", probe],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -418,6 +418,8 @@ def delete_file(rel):
         target = _safe_target(rel)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
+    if target == Path(MOUNT_PATH).resolve():
+        return jsonify({"error": "refusing to delete the mount root"}), 400
     if not target.exists():
         return jsonify({"error": "not found"}), 404
     if target.is_dir():

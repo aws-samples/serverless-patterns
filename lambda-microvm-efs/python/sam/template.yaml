@@ -240,8 +240,8 @@ Resources:
                 aws:SourceAccount: !Ref AWS::AccountId
               ArnLike:
                 aws:SourceArn:
-                  - !Sub arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:microvm-image:*
-                  - !Sub arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:microvm:*
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:microvm-image:${ImageName}
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:microvm:*
       Policies:
         - PolicyName: MicrovmBuildAndExecution
           PolicyDocument:
