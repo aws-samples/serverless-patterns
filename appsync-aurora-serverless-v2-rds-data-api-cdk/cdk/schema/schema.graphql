@@ -5,9 +5,15 @@ type Todo {
 }
 
 type Query {
-  listTodos: [Todo!]!
+  """
+  Returns the newest todos first. limit is 1 to 100 and defaults to 20.
+  """
+  listTodos(limit: Int): [Todo!]!
 }
 
 type Mutation {
+  """
+  title must not be blank and can be at most 200 characters.
+  """
   createTodo(title: String!): Todo!
 }
