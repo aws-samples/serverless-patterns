@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
-// 2026
 
 import * as cdk from 'aws-cdk-lib';
 import { SfnEntityResolutionDynamodbStack } from '../lib/sfn-entity-resolution-dynamodb-stack';

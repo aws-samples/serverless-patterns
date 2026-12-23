@@ -1,6 +1,6 @@
 {
   "title": "AWS Step Functions to AWS Entity Resolution to Amazon DynamoDB",
-  "description": "Orchestrate AWS Entity Resolution matching jobs with AWS Step Functions, triggered by Amazon S3 uploads, storing results in Amazon DynamoDB",
+  "description": "Orchestrate AWS Entity Resolution matching jobs with AWS Step Functions, started by Amazon S3 uploads, and keep a job history in Amazon DynamoDB",
   "language": "TypeScript",
   "level": "300",
   "framework": "AWS CDK",
@@ -9,17 +9,14 @@
     "text": [
       "This pattern deploys an automated entity matching pipeline using AWS Step Functions.",
       "Customer records uploaded to Amazon S3 trigger an Amazon EventBridge rule.",
-      "AWS Step Functions orchestrates the AWS Entity Resolution matching job using native SDK integration.",
-      "The state machine polls for job completion and stores match metadata in Amazon DynamoDB.",
+      "AWS Step Functions orchestrates the AWS Entity Resolution matching job using native SDK integration and retries while another job is running.",
+      "The state machine polls for job completion and writes the job history to Amazon DynamoDB.",
       "No AWS Lambda functions are needed for orchestration thanks to direct SDK service integrations."
     ]
   },
   "gitHub": {
     "template": {
-      "repoURL": "https://github.com/aws-samples/serverless-patterns/tree/main/sfn-entity-resolution-dynamodb-cdk",
-      "templateURL": "serverless-patterns/sfn-entity-resolution-dynamodb-cdk",
-      "projectFolder": "sfn-entity-resolution-dynamodb-cdk",
-      "templateFile": "cdk/lib/sfn-entity-resolution-dynamodb-stack.ts"
+      "templateFile": "lib/sfn-entity-resolution-dynamodb-stack.ts"
     }
   },
   "resources": {
@@ -61,53 +58,5 @@
       "bio": "Technical Account Manager at AWS",
       "linkedin": "nithin-chandran-r"
     }
-  ],
-  "patternArch": {
-    "icon1": {
-      "x": 15,
-      "y": 50,
-      "service": "s3",
-      "label": "Amazon S3"
-    },
-    "icon2": {
-      "x": 35,
-      "y": 50,
-      "service": "eventbridge",
-      "label": "Amazon EventBridge"
-    },
-    "icon3": {
-      "x": 55,
-      "y": 50,
-      "service": "sfn",
-      "label": "AWS Step Functions"
-    },
-    "icon4": {
-      "x": 75,
-      "y": 50,
-      "service": "entity-resolution",
-      "label": "AWS Entity Resolution"
-    },
-    "icon5": {
-      "x": 90,
-      "y": 50,
-      "service": "dynamodb",
-      "label": "Amazon DynamoDB"
-    },
-    "line1": {
-      "from": "icon1",
-      "to": "icon2"
-    },
-    "line2": {
-      "from": "icon2",
-      "to": "icon3"
-    },
-    "line3": {
-      "from": "icon3",
-      "to": "icon4"
-    },
-    "line4": {
-      "from": "icon3",
-      "to": "icon5"
-    }
-  }
+  ]
 }

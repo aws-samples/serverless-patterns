@@ -1,6 +1,5 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
-// 2026
 
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
@@ -17,7 +16,7 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // Source data bucket (upload CSV/JSON records here for matching)
+    // Amazon S3 source data bucket (upload JSON records here for matching)
     const sourceBucket = new s3.Bucket(this, 'SourceDataBucket', {
       bucketName: `entity-resolution-source-${cdk.Aws.ACCOUNT_ID}-${cdk.Aws.REGION}`,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -26,7 +25,7 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       eventBridgeEnabled: true,
     });
 
-    // Output bucket (Entity Resolution writes matched results here)
+    // Amazon S3 output bucket (AWS Entity Resolution writes matched results here)
     const outputBucket = new s3.Bucket(this, 'OutputBucket', {
       bucketName: `entity-resolution-output-${cdk.Aws.ACCOUNT_ID}-${cdk.Aws.REGION}`,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -34,16 +33,15 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       encryption: s3.BucketEncryption.S3_MANAGED,
     });
 
-    // DynamoDB table for matched entity results
-    const matchResultsTable = new dynamodb.Table(this, 'MatchResultsTable', {
-      tableName: 'EntityMatchResults',
-      partitionKey: { name: 'matchId', type: dynamodb.AttributeType.STRING },
-      sortKey: { name: 'sourceRecordId', type: dynamodb.AttributeType.STRING },
+    // Amazon DynamoDB table with one item per matching job (job history)
+    const jobHistoryTable = new dynamodb.Table(this, 'MatchJobHistoryTable', {
+      tableName: 'EntityMatchJobHistory',
+      partitionKey: { name: 'jobId', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // AWS Glue database and table for Entity Resolution schema mapping
+    // AWS Glue database and table for AWS Entity Resolution schema mapping
     const glueDatabase = new glue.CfnDatabase(this, 'GlueDatabase', {
       catalogId: cdk.Aws.ACCOUNT_ID,
       databaseInput: {
@@ -78,14 +76,18 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
     });
     glueTable.addDependency(glueDatabase);
 
-    // IAM Role for Entity Resolution
+    // IAM role for AWS Entity Resolution
     const entityResolutionRole = new iam.Role(this, 'EntityResolutionRole', {
       assumedBy: new iam.ServicePrincipal('entityresolution.amazonaws.com'),
       description: 'Role for AWS Entity Resolution to access source and output data',
     });
 
     sourceBucket.grantRead(entityResolutionRole);
-    outputBucket.grantWrite(entityResolutionRole);
+    // The output bucket needs s3:ListBucket and s3:GetBucketLocation next to s3:PutObject
+    entityResolutionRole.addToPolicy(new iam.PolicyStatement({
+      actions: ['s3:PutObject', 's3:ListBucket', 's3:GetBucketLocation'],
+      resources: [outputBucket.bucketArn, outputBucket.arnForObjects('*')],
+    }));
 
     entityResolutionRole.addToPolicy(new iam.PolicyStatement({
       actions: [
@@ -103,7 +105,7 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       ],
     }));
 
-    // Entity Resolution Schema Mapping
+    // AWS Entity Resolution schema mapping
     const schemaMapping = new cdk.CfnResource(this, 'SchemaMapping', {
       type: 'AWS::EntityResolution::SchemaMapping',
       properties: {
@@ -119,7 +121,7 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       },
     });
 
-    // Entity Resolution Matching Workflow
+    // AWS Entity Resolution matching workflow
     const matchingWorkflow = new cdk.CfnResource(this, 'MatchingWorkflow', {
       type: 'AWS::EntityResolution::MatchingWorkflow',
       properties: {
@@ -148,11 +150,11 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       },
     });
     matchingWorkflow.addDependency(glueTable);
-    // Ensure IAM role policy is fully propagated before Entity Resolution validates access
+    // Ensure IAM role policy is fully propagated before AWS Entity Resolution validates access
     const roleDefaultPolicy = entityResolutionRole.node.findChild('DefaultPolicy') as iam.Policy;
     matchingWorkflow.node.addDependency(roleDefaultPolicy);
 
-    // Step Functions state machine
+    // AWS Step Functions state machine
     // Step 1: Start the matching job
     const startMatchingJob = new tasks.CallAwsService(this, 'StartMatchingJob', {
       service: 'entityresolution',
@@ -162,6 +164,14 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       },
       iamResources: [`arn:aws:entityresolution:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:matchingworkflow/CustomerMatchingWorkflow`],
       resultPath: '$.matchingJob',
+    });
+    // AWS Entity Resolution runs one matching job at a time per Region (max-concurrent-jobs quota of 1), so
+    // StartMatchingJob returns ExceedsLimitException while another job runs. Wait and try again.
+    startMatchingJob.addRetry({
+      errors: ['EntityResolution.ExceedsLimitException', 'EntityResolution.ConflictException', 'EntityResolution.ThrottlingException'],
+      interval: cdk.Duration.seconds(60),
+      maxAttempts: 10,
+      backoffRate: 1.5,
     });
 
     // Step 2: Wait for job completion
@@ -180,18 +190,24 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       iamResources: [`arn:aws:entityresolution:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:matchingworkflow/CustomerMatchingWorkflow`],
       resultPath: '$.jobStatus',
     });
+    getJobStatus.addRetry({ errors: ['EntityResolution.ThrottlingException'], maxAttempts: 5 });
 
-    // Step 4: Store results in DynamoDB
-    const storeResults = new tasks.DynamoPutItem(this, 'StoreMatchResults', {
-      table: matchResultsTable,
+    // Step 4: Record the finished job in Amazon DynamoDB
+    // The counts are numbers and DynamoDB wants N values as strings, so they are formatted.
+    // Step Functions returns the start and end time as ISO 8601 strings, which are stored as they are.
+    const storeJob = new tasks.DynamoPutItem(this, 'StoreMatchJob', {
+      table: jobHistoryTable,
       item: {
-        matchId: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.matchingJob.JobId')),
-        sourceRecordId: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.format('job-{}', sfn.JsonPath.stringAt('$.matchingJob.JobId'))),
+        jobId: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.matchingJob.JobId')),
         status: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.jobStatus.Status')),
-        outputPath: tasks.DynamoAttributeValue.fromString(
-          sfn.JsonPath.format('s3://{}/matched-results/', outputBucket.bucketName)
+        matchIds: tasks.DynamoAttributeValue.numberFromString(
+          sfn.JsonPath.format('{}', sfn.JsonPath.stringAt('$.jobStatus.Metrics.MatchIDs'))
         ),
-        completedAt: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$$.State.EnteredTime')),
+        inputRecords: tasks.DynamoAttributeValue.numberFromString(
+          sfn.JsonPath.format('{}', sfn.JsonPath.stringAt('$.jobStatus.Metrics.InputRecords'))
+        ),
+        startTime: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.jobStatus.StartTime')),
+        endTime: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.jobStatus.EndTime')),
       },
       resultPath: '$.dynamoResult',
     });
@@ -201,21 +217,32 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       comment: 'Entity matching job completed successfully',
     });
 
-    // Job failed path
+    // Job failed path: the error message of the job becomes the cause of the failure
     const jobFailed = new sfn.Fail(this, 'MatchingJobFailed', {
       error: 'MatchingJobFailed',
-      cause: 'The AWS Entity Resolution matching job failed',
+      causePath: '$.jobStatus.ErrorDetails.ErrorMessage',
+    });
+
+    // Record the failed job in Amazon DynamoDB before failing
+    const storeFailedJob = new tasks.DynamoPutItem(this, 'StoreFailedMatchJob', {
+      table: jobHistoryTable,
+      item: {
+        jobId: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.matchingJob.JobId')),
+        status: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.jobStatus.Status')),
+        errorMessage: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.jobStatus.ErrorDetails.ErrorMessage')),
+      },
+      resultPath: '$.dynamoResult',
     });
 
     // Check status choice
     const isJobComplete = new sfn.Choice(this, 'IsJobComplete')
       .when(
         sfn.Condition.stringEquals('$.jobStatus.Status', 'SUCCEEDED'),
-        storeResults.next(jobSucceeded)
+        storeJob.next(jobSucceeded)
       )
       .when(
         sfn.Condition.stringEquals('$.jobStatus.Status', 'FAILED'),
-        jobFailed
+        storeFailedJob.next(jobFailed)
       )
       .otherwise(waitForJob);
 
@@ -231,7 +258,7 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
       timeout: cdk.Duration.hours(2),
     });
 
-    // EventBridge rule: trigger when new data uploaded to source bucket
+    // Amazon EventBridge rule: trigger when new data is uploaded to the source bucket
     const uploadRule = new events.Rule(this, 'NewDataUploadRule', {
       ruleName: 'EntityResolutionNewDataTrigger',
       description: 'Triggers entity matching when new records are uploaded to the source Amazon S3 bucket',
@@ -259,12 +286,12 @@ export class SfnEntityResolutionDynamodbStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'OutputBucketName', {
       value: outputBucket.bucketName,
-      description: 'Matched entity results are written here by AWS Entity Resolution',
+      description: 'AWS Entity Resolution writes the matched output here',
     });
 
-    new cdk.CfnOutput(this, 'MatchResultsTableName', {
-      value: matchResultsTable.tableName,
-      description: 'Amazon DynamoDB table storing match job metadata and results',
+    new cdk.CfnOutput(this, 'MatchJobHistoryTableName', {
+      value: jobHistoryTable.tableName,
+      description: 'Amazon DynamoDB table with the job history of AWS Entity Resolution matching jobs',
     });
 
     new cdk.CfnOutput(this, 'StateMachineArn', {
