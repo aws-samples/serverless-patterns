@@ -19,25 +19,6 @@ Important: this application uses various AWS services and there are costs associ
 
 The stack has no Region-specific values and takes the account and Region from your AWS CLI environment. The Lambda documentation says: "Lambda recursive loop detection is supported in all commercial Regions." See [Use Lambda recursive loop detection to prevent infinite loops](https://docs.aws.amazon.com/lambda/latest/dg/invocation-recursion.html). This pattern was deployed and tested in us-west-2 and eu-central-1.
 
-## Architecture
-
-```
-aws lambda invoke --invocation-type Event (one manual call, payload {"loop":true,"hop":0})
-        |
-        v
-AWS Lambda "looper" --- invokes itself asynchronously (hop plus 1) ---+
-        ^                                                              |
-        +--------------------------------------------------------------+
-        Lambda recursive loop detection stops the chain after approximately 16 invocations
-                      |
-                      v  metric AWS/Lambda RecursiveInvocationsDropped
-Amazon CloudWatch alarm (1-minute period) --> default event bus: "CloudWatch Alarm State Change" (ALARM)
-                      |  Amazon EventBridge rule
-                      v
-AWS Step Functions workflow (AWS SDK integration, no Lambda function)
-   lambda:PutFunctionConcurrency      ReservedConcurrentExecutions = 0
-```
-
 ## How it works
 
 1. `aws lambda invoke` with `--invocation-type Event` sends one event with the payload `{"loop":true,"hop":0}`. The `looper` function invokes itself asynchronously with `hop` plus 1, so the function triggers itself.
@@ -52,7 +33,7 @@ The closest patterns here are [cdk-closed-loop-serverless-control](../../../cdk-
 
 ## Important Notes
 
-* **The loop is a demo.** It starts only when you invoke the function with `"loop":true`. Events without it are handled once. The function also stops a chain after 25 invocations (`MAX_HOPS`), even if detection does not act. Asynchronous invocation can deliver the same event more than once ([documentation](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html)), and a duplicate delivery runs the function again and can start a second chain, so the total can exceed 25 (not seen in the tests). Detection needs the Node.js SDK v3 3.105.0 or later in the function. The function uses the SDK that its runtime provides, which depends on the runtime version and Region, and the [Lambda documentation](https://docs.aws.amazon.com/lambda/latest/dg/nodejs-handler.html) recommends including the SDK clients that you need in the deployment package. If the count in Testing step 2 is 25, detection did not act.
+* **The loop is a demo.** It starts only when you invoke the function with `"loop":true`. Events without it are handled once. The function also stops a chain after 25 invocations (`MAX_HOPS`), even if detection does not act. Asynchronous invocation can deliver the same event more than once ([documentation](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html)), and a duplicate delivery runs the function again and can start a second chain, so the total can exceed 25 (not seen in the tests). Detection needs AWS SDK for JavaScript v3 version 3.105.0 or later in the function. The function uses the SDK that its runtime provides, which depends on the runtime version and Region, and the [Lambda documentation](https://docs.aws.amazon.com/lambda/latest/dg/nodejs-handler.html) recommends including the SDK clients that you need in the deployment package. If the count in Testing step 2 is 25, detection did not act.
 * **Events sent while the reserved concurrency is 0 do not run.** Lambda accepts an asynchronous call (status 202), but the function does not run. In the tests such an event was counted in the `AsyncEventsDropped` metric within the same minute and did not run when the concurrency was restored seconds later, so do not rely on it running after you restore the concurrency. The function has no retries and a maximum event age of 1 minute (the default is 6 hours, see the [documentation](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html)).
 * **The function stays throttled after a run.** The workflow leaves the concurrency at 0. A redeploy with no template change does not restore it. Use the reset command in Testing.
 * **One run per alarm transition.** In the tests the alarm stayed in `ALARM` for 6 minutes after it fired. The rule starts the workflow only when the alarm enters `ALARM`, so a loop that starts again during that time would start no new run and would not be contained (this follows from the rule and was not tested). A run that ends in `ThrottleFailed` is not retried while the alarm stays in `ALARM`. The reset in Testing waits for `OK` before it restores the concurrency.
@@ -60,7 +41,7 @@ The closest patterns here are [cdk-closed-loop-serverless-control](../../../cdk-
 * **Starting the workflow by hand.** `states:StartExecution` on the state machine is equivalent to `lambda:PutFunctionConcurrency` on the function, because the workflow does not authenticate its input: anyone who starts it with an alarm-shaped event in state `ALARM` throttles the function (Testing step 6 does exactly this). Only the rule target role has it here; grant it to no one else.
 * **No dead-letter queue on the rule.** The rule target retries up to 5 times within 1 hour. The pattern has no dead-letter queue, to keep it to four services, so an alarm event that EventBridge still cannot deliver is dropped, and it has no alarm or notification for an execution that starts and then fails. Check with `aws stepfunctions list-executions --state-machine-arn $SM --status-filter FAILED` (`$SM` is defined in Testing step 0; Testing step 6 creates one failed run on purpose). For production, add a dead-letter queue to the rule target and alarms on the failed executions.
 * **Four services.** The stack uses AWS Lambda, Amazon CloudWatch, Amazon EventBridge and AWS Step Functions. The Amazon EventBridge rule is the wiring that starts the workflow, because CloudWatch alarm actions cannot start a state machine.
-* The state machine logs at level `ALL` with execution data. The data holds the alarm event, which includes your account ID, for one week.
+* **Workflow logs.** The state machine logs at level `ERROR` without execution data. Failed runs are logged, successful runs are not, and the alarm event, which includes your account ID, is not written to the log group. Read runs with `aws stepfunctions list-executions` and `describe-execution`.
 * **Cost while idle.** The stack has no always-on compute. The CloudWatch alarm is billed per alarm metric for as long as the stack exists ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)); the other services bill by use. Delete the stack when you finish testing.
 
 ## Deployment Instructions
@@ -108,7 +89,7 @@ Run the commands in one shell, with your AWS CLI configured for the Region where
     for i in $(seq 1 20); do N=$(aws stepfunctions list-executions --state-machine-arn $SM --query 'length(executions)'); S=$(aws stepfunctions list-executions --state-machine-arn $SM --query 'executions[0].status' --output text); echo "$(date +%T) executions=$N latest=$S"; [ "$N" -gt "${N0:-0}" ] && [ "$S" != "RUNNING" ] && break; sleep 30; done
     aws cloudwatch list-metrics --namespace AWS/Lambda --metric-name RecursiveInvocationsDropped --dimensions Name=FunctionName,Value=$FN --query 'length(Metrics)'
     ```
-    Look for `latest=SUCCEEDED` and a metric count of 1 or more. If the count is 0, wait and run the second command again. If no execution starts, check the alarm with `aws cloudwatch describe-alarms --alarm-names $ALARM --query 'MetricAlarms[0].StateValue' --output text` and the log group `$SM_LOGS`.
+    Look for `latest=SUCCEEDED` and a metric count of 1 or more. If the count is 0, wait and run the second command again. If no execution starts, check the alarm with `aws cloudwatch describe-alarms --alarm-names $ALARM --query 'MetricAlarms[0].StateValue' --output text`. If an execution started and did not succeed, run `aws stepfunctions list-executions --state-machine-arn $SM --status-filter FAILED`, and read the error with `aws stepfunctions describe-execution`.
 4. Read the effect directly, not the workflow status. Invoking the function now must be refused.
     ```bash
     aws lambda get-function-concurrency --function-name $FN --query ReservedConcurrentExecutions

@@ -113,8 +113,8 @@ export class LambdaRecursionSfnStack extends Stack {
     const stateMachine = new sfn.StateMachine(this, 'ContainmentStateMachine', {
       definitionBody: sfn.DefinitionBody.fromChainable(definition),
       timeout: Duration.minutes(5),
-      // The execution data holds the alarm event (alarm name, account ID, Region). Retention is one week.
-      logs: { destination: stateMachineLogs, level: sfn.LogLevel.ALL, includeExecutionData: true },
+      // Only failed executions are logged, without input and output, so the alarm event (which holds the account ID) stays out of the log group.
+      logs: { destination: stateMachineLogs, level: sfn.LogLevel.ERROR, includeExecutionData: false },
     });
 
     // ---- Trigger: CloudWatch alarm actions cannot start a state machine, so an EventBridge rule does ----
