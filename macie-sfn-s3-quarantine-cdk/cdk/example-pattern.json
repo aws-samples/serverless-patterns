@@ -1,0 +1,67 @@
+{
+  "title": "Amazon Macie to AWS Step Functions to Amazon S3 Quarantine",
+  "description": "Amazon Macie findings from a discovery job start AWS Step Functions, which classifies severity and quarantines high-severity objects in Amazon S3.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern deploys an automated sensitive data response pipeline.",
+      "The stack creates a daily Amazon Macie sensitive data discovery job for an Amazon S3 bucket. Macie publishes each sensitive data finding to Amazon EventBridge.",
+      "An Amazon EventBridge rule starts an AWS Step Functions state machine that classifies the finding by severity score.",
+      "High-severity findings quarantine the object: an AWS Lambda function copies it to a separate Amazon S3 bucket and deletes every version from the monitored bucket.",
+      "Medium-severity findings tag the object with the finding details.",
+      "Every finding sends an Amazon SNS notification to the security team."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/macie-sfn-s3-quarantine-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Amazon Macie sensitive data discovery jobs",
+        "link": "https://docs.aws.amazon.com/macie/latest/user/discovery-jobs.html"
+      },
+      {
+        "text": "Amazon Macie finding events in Amazon EventBridge",
+        "link": "https://docs.aws.amazon.com/macie/latest/user/findings-publish-event-schemas.html"
+      },
+      {
+        "text": "Amazon Macie severity scoring",
+        "link": "https://docs.aws.amazon.com/macie/latest/user/findings-severity.html"
+      },
+      {
+        "text": "AWS Step Functions Choice state",
+        "link": "https://docs.aws.amazon.com/step-functions/latest/dg/state-choice.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "<code>npm run build</code>",
+      "<code>npx cdk deploy --parameters NotificationEmail=your-email@example.com</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "<code>npx cdk destroy</code>"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "bio": "Technical Account Manager at AWS",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
