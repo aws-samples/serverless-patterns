@@ -1,0 +1,10 @@
+.terraform/
+.terraform.lock.hcl
+*.tfstate*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
+build/
+node_modules/
+!src/package-lock.json
