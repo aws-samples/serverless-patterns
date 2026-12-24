@@ -1,0 +1,58 @@
+{
+  "title": "AWS Lambda durable functions - Flight booking with payment callback and saga compensation",
+  "description": "A flight booking workflow that waits for a payment callback, uses a durable timer for airline confirmation, and reverses the payment hold with saga compensation on failure.",
+  "language": ".NET",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern deploys a Lambda durable function that implements a flight booking workflow. It checks availability, creates a callback token for the payment gateway, and suspends execution at zero compute cost while waiting for confirmation.",
+      "Once the payment gateway confirms (through an Amazon API Gateway callback endpoint), the workflow resumes: it authorizes payment, books the flight, waits for airline confirmation (durable timer), captures payment, and sends a confirmation email.",
+      "If the airline rejects the booking or a later step fails, the saga compensation logic cancels the flight and reverses the payment hold. The workflow spans minutes, which makes durable execution essential because a standard Lambda function would time out."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "src/Infra/InfraStack.cs"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "AWS Lambda durable functions documentation",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html"
+      },
+      {
+        "text": "Build multi-step applications and AI workflows with Lambda durable functions",
+        "link": "https://aws.amazon.com/blogs/aws/build-multi-step-applications-and-ai-workflows-with-aws-lambda-durable-functions/"
+      },
+      {
+        "text": "AWS Durable Execution SDK: Callback",
+        "link": "https://docs.aws.amazon.com/durable-execution/sdk-reference/operations/callback/"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "cdk deploy"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>cdk destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Vedanayagan Damodaran",
+      "bio": "Cloud Application Architect at AWS, focused on .NET and serverless.",
+      "linkedin": "vedanayagandamodaran"
+    }
+  ]
+}
