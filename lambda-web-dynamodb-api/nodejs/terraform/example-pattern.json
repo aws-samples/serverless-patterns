@@ -1,0 +1,55 @@
+{
+  "title": "Express API on AWS Lambda Web Functions with Amazon DynamoDB",
+  "description": "Use Terraform to deploy an Express API on an IAM-authenticated Lambda Web Function with an Amazon DynamoDB table.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "patternGroup": "lambda-web-dynamodb-api",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Terraform packages the Express app and its production dependencies in an Amazon S3 object with versioning enabled. An AWS Lambda Web Function revision pins that object version, and a regional HTTPS endpoint serves the latest active revision.",
+      "The API creates, reads, updates, and lists items in an on-demand Amazon DynamoDB table. Terraform supplies the table name to the app, and the execution role grants only the four DynamoDB actions used by the routes on that table.",
+      "The regional endpoint uses IamAuth, so callers use AWS Signature Version 4 and need permission to invoke the endpoint. The example shows signed requests and cursor pagination."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "AWS Lambda Web Function endpoint access control",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/web-functions-endpoint-access-control.html"
+      },
+      {
+        "text": "Amazon DynamoDB developer guide",
+        "link": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Introduction.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Run <code>npm ci --prefix src --omit=dev</code>. Set <code>TF_VAR_aws_region</code> and <code>TF_VAR_name</code>, then run <code>terraform init</code>, review the plan, and run <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Use the endpoint URL from Terraform outputs. Check that an unsigned request returns HTTP 403, then send signed requests to create, retrieve, update, and list items. See the README for the signing helper."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> with the same inputs. This deletes the DynamoDB table and its data, the function, the log groups, and the versioned code bucket."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matthew Enarle",
+      "bio": "AWS Community Builder in Serverless.",
+      "github": "mattenarle10"
+    }
+  ]
+}
