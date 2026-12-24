@@ -1,0 +1,54 @@
+{
+  "title": "Amazon SQS to Amazon CloudWatch Logs with Amazon EventBridge Pipes",
+  "description": "Use Terraform to filter and transform order messages from an Amazon SQS queue before sending them to Amazon CloudWatch Logs.",
+  "language": "Integration",
+  "level": "200",
+  "framework": "Terraform",
+  "patternGroup": "eventbridge-pipes-sqs-to-cwlog",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Terraform creates an Amazon SQS queue, an Amazon EventBridge pipe, and a CloudWatch log group. The pipe reads one message at a time and looks for a JSON body with a status of REJECTED or RETURNED.",
+      "For matching messages, the target input template inserts the order ID and status into the log message. EventBridge Pipes removes nonmatching messages from the queue. Its execution role can read the source queue and write to streams in the target log group."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Amazon EventBridge Pipes event filtering",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-event-filtering.html"
+      },
+      {
+        "text": "Amazon EventBridge Pipes input transformation",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-input-transformation.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Set <code>TF_VAR_aws_region</code> and <code>TF_VAR_name</code>. Run <code>terraform init</code>, review <code>terraform plan</code>, and run <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Send order messages with matching and nonmatching status values to the queue. Check the CloudWatch log group for transformed messages for the matching IDs."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> with the same inputs. This deletes the pipe, queue, log group, and execution role."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matthew Enarle",
+      "bio": "AWS Community Builder in Serverless.",
+      "github": "mattenarle10"
+    }
+  ]
+}
