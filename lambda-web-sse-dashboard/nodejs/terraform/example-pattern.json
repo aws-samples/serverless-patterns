@@ -1,0 +1,54 @@
+{
+  "title": "Server-Sent Events dashboard on AWS Lambda Web Functions",
+  "description": "Use Terraform to run a Node.js dashboard on a Lambda Web Function and stream live process metrics to the browser with server-sent events.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "patternGroup": "lambda-web-sse-dashboard",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Terraform packages a Node.js HTTP server and HTML dashboard, stores the package in a versioned Amazon S3 bucket, and pins its version to an AWS Lambda Web Function revision.",
+      "The browser opens one server-sent events connection to the public regional endpoint. The app sends an initial metrics snapshot and then streams updates every two seconds. The dashboard displays process uptime, CPU time, memory, and active connections."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "AWS Lambda Web Functions networking and streaming",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/web-functions-networking.html"
+      },
+      {
+        "text": "Lambda Web Function endpoint access control",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/web-functions-endpoint-access-control.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Set <code>TF_VAR_aws_region</code> to a supported Region and <code>TF_VAR_name</code> to a unique name. Run <code>terraform init</code>, review <code>terraform plan</code>, and run <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Open the dashboard using the endpoint URL in Terraform outputs. Use the README's curl command to watch successive metrics frames arrive on one SSE connection."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> to remove the Lambda endpoint, function, log groups, role, and versioned code bucket."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matthew Enarle",
+      "bio": "AWS Community Builder in Serverless.",
+      "github": "mattenarle10"
+    }
+  ]
+}
