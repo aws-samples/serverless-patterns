@@ -1,0 +1,65 @@
+{
+  "title": "Per-tenant Amazon Bedrock usage and cost attribution with Amazon API Gateway and AWS Lambda",
+  "description": "An AWS Lambda function maps each Amazon API Gateway API key to its tenant's tagged Amazon Bedrock inference profile, so Amazon CloudWatch shows each tenant's usage.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Each tenant has an Amazon API Gateway API key and its own tagged Amazon Bedrock application inference profile.",
+      "The AWS Lambda function maps the API key ID of the caller to that tenant's profile and calls the Amazon Bedrock Converse API with the profile ARN as the model ID.",
+      "Amazon CloudWatch reports Amazon Bedrock invocations and token counts per profile, so each tenant's usage can be read separately, and the tenant tag on the profile can be activated as a cost allocation tag."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/apigw-lambda-bedrock-tenant-cost-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Create an application inference profile",
+        "link": "https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-create.html"
+      },
+      {
+        "text": "Monitor bedrock-runtime inference using CloudWatch metrics",
+        "link": "https://docs.aws.amazon.com/bedrock/latest/userguide/monitoring-runtime-metrics.html"
+      },
+      {
+        "text": "Activating user-defined cost allocation tags",
+        "link": "https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/activating-tags.html"
+      },
+      {
+        "text": "Usage plans and API keys for REST APIs in API Gateway",
+        "link": "https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-api-usage-plans.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "<code>AWS_REGION=us-west-2 npx cdk bootstrap</code> (once per account and Region)",
+      "<code>AWS_REGION=us-west-2 npx cdk deploy</code> (or us-east-1 or us-east-2 instead of us-west-2)"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "<code>AWS_REGION=us-west-2 npx cdk destroy</code> (in the Region you deployed to)"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "https://github.com/NithinChandranR-AWS.png",
+      "bio": "Technical Account Manager at AWS",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
