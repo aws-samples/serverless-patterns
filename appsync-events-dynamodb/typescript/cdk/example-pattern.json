@@ -1,0 +1,62 @@
+{
+  "title": "AWS AppSync Events subscribe authorization with an Amazon DynamoDB membership table",
+  "description": "An AWS AppSync Events API checks an Amazon DynamoDB membership item before it allows a subscription, and saves published events to DynamoDB, with no AWS Lambda function.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "patternGroup": "appsync-events-dynamodb",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An AWS AppSync Events API accepts only tokens from an Amazon Cognito user pool. When a client subscribes to a channel, the <code>onSubscribe</code> handler reads the item for that channel and user from an Amazon DynamoDB members table through a DynamoDB data source, and refuses the subscription with <code>util.unauthorized()</code> when there is none.",
+      "The <code>onPublish</code> handler saves each published event to a second DynamoDB table with <code>ddb.batchPut</code> before AWS AppSync broadcasts it.",
+      "Each data source role can call one DynamoDB action on one table. The template has no AWS Lambda function."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/appsync-events-dynamodb-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Data source integrations for AWS AppSync Events",
+        "link": "https://docs.aws.amazon.com/appsync/latest/eventapi/data-source-integrations.html"
+      },
+      {
+        "text": "Process real-time events with AWS AppSync event handlers",
+        "link": "https://docs.aws.amazon.com/appsync/latest/eventapi/channel-namespace-handlers.html"
+      },
+      {
+        "text": "Understanding the Event API WebSocket protocol",
+        "link": "https://docs.aws.amazon.com/appsync/latest/eventapi/event-api-websocket-protocol.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "<code>npx cdk bootstrap</code>",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "<code>npx cdk destroy</code>"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "https://github.com/NithinChandranR-AWS.png",
+      "bio": "Technical Account Manager at AWS",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
