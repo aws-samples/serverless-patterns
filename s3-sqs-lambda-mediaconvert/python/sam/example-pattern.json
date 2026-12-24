@@ -1,0 +1,68 @@
+{
+  "title": "Amazon S3 to Amazon SQS to AWS Lambda and AWS Elemental MediaConvert media worker",
+  "description": "Move image resizing and video transcoding out of the request path with S3 events, an SQS queue, Lambda and MediaConvert, skipping repeats by checksum.",
+  "language": "Python",
+  "level": "300",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Many apps resize images and transcode video inside the upload request, so uploads are slow and a burst of them can take the app down. This pattern moves that work behind Amazon S3 event notifications. The app keeps uploading to the same bucket, named by its own media ID, and the renditions land at renditions/<media-id>/, so media IDs and URLs don't change.",
+      "S3 sends each upload in incoming/ to an Amazon SQS queue. An AWS Lambda function reads the queue with a maximum concurrency of 5, so a burst of uploads can't flood the function or the services behind it. The function checks each file's first bytes. Images are resized with Pillow, videos become an AWS Elemental MediaConvert job, and anything else moves to quarantine/.",
+      "Each upload is keyed by its S3 CRC64NVME checksum. A repeated event, or a re-upload of the same bytes, is skipped, and MediaConvert gets a client request token built from the media ID and checksum. Messages that fail 3 times go to a dead-letter queue."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Using Lambda with Amazon SQS",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html"
+      },
+      {
+        "text": "Configuring maximum concurrency for Amazon SQS event sources",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html"
+      },
+      {
+        "text": "Amazon S3 event notifications",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html"
+      },
+      {
+        "text": "Checking object integrity in Amazon S3",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity.html"
+      },
+      {
+        "text": "AWS Elemental MediaConvert User Guide",
+        "link": "https://docs.aws.amazon.com/mediaconvert/latest/ug/what-is.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "sam build --use-container",
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Empty the bucket: <code>aws s3 rm s3://BUCKET_NAME --recursive</code>.",
+      "Delete the stack: <code>sam delete</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Athena Wemmert",
+      "bio": "Developer experience engineer at AWS.",
+      "github": "athenawemmert"
+    }
+  ]
+}
