@@ -1,0 +1,52 @@
+{
+  "title": "Track Amazon API Gateway WebSocket connections in Amazon DynamoDB",
+  "description": "Use direct AWS service integrations to add and remove connection IDs in Amazon DynamoDB as WebSocket clients connect and disconnect.",
+  "language": "Integration",
+  "level": "300",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Amazon API Gateway calls PutItem on connect and DeleteItem on disconnect. The table stores the connection ID and a TTL timestamp so DynamoDB can remove stale items."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "WebSocket connect and disconnect routes",
+        "link": "https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-websocket-api-route-keys-connect-disconnect.html"
+      },
+      {
+        "text": "Time to Live in DynamoDB",
+        "link": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Run <code>terraform init</code> and <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Open a WebSocket connection and check that DynamoDB contains its connection ID. Close the connection and check that the same item is gone."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matt Enarle",
+      "bio": "AWS Community Builder in Serverless",
+      "github": "mattenarle10"
+    }
+  ]
+}
