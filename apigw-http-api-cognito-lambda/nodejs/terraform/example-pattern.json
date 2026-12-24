@@ -1,0 +1,48 @@
+{
+  "title": "Amazon API Gateway HTTP API with Amazon Cognito and AWS Lambda",
+  "description": "Use Terraform to deploy two HTTP API routes backed by Lambda and require a Cognito access token on the protected route.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Amazon API Gateway routes public and protected requests to separate AWS Lambda functions. The JWT authorizer uses an Amazon Cognito user pool and app client to authorize the protected route."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Control access to HTTP APIs with JWT authorizers",
+        "link": "https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Run <code>terraform init</code> and <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Follow the README to invoke the public route, verify the protected route rejects a request without a token, and invoke it with a Cognito access token."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matt Enarle",
+      "bio": "AWS Community Builder in Serverless",
+      "github": "mattenarle10"
+    }
+  ]
+}
