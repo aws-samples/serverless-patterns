@@ -1,0 +1,48 @@
+{
+  "title": "Filter Amazon DynamoDB Streams with Amazon EventBridge Pipes",
+  "description": "Route inserts and updates from one Amazon DynamoDB stream to an Amazon EventBridge event bus using two filters.",
+  "language": "Integration",
+  "level": "200",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Two pipes read one DynamoDB stream. Inserts become OrderCreated events, and updates become OrderUpdated events."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Amazon EventBridge Pipes documentation",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-pipes-dynamodb.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Run <code>terraform init</code> and <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Insert, update, and delete an order, then insert a second order. Verify that the observation queue receives two insert events and one update event, with no delete event."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matt Enarle",
+      "bio": "AWS Community Builder in Serverless",
+      "github": "mattenarle10"
+    }
+  ]
+}
