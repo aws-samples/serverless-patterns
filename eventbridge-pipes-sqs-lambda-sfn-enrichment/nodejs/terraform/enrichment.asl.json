@@ -1,0 +1,45 @@
+{
+  "Comment": "Look up the order from the SQS message before invoking the target.",
+  "StartAt": "Parse message",
+  "TimeoutSeconds": ${timeout_seconds},
+  "States": {
+    "Parse message": {
+      "Type": "Pass",
+      "Parameters": { "message.$": "States.StringToJson($[0].body)" },
+      "Next": "Look up order"
+    },
+    "Look up order": {
+      "Type": "Task",
+      "Resource": "arn:${partition}:states:::dynamodb:getItem",
+      "Parameters": {
+        "TableName": "${table_name}",
+        "ConsistentRead": true,
+        "Key": { "Id": { "S.$": "$.message.order_id" } }
+      },
+      "Next": "Order found?"
+    },
+    "Order found?": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.Item", "IsPresent": true, "Next": "Select order" }
+      ],
+      "Default": "Skip target"
+    },
+    "Select order": {
+      "Type": "Pass",
+      "Parameters": { "Item.$": "$.Item" },
+      "Next": "Return batch"
+    },
+    "Return batch": {
+      "Type": "Pass",
+      "Parameters": { "events.$": "States.Array($)" },
+      "OutputPath": "$.events",
+      "End": true
+    },
+    "Skip target": {
+      "Type": "Pass",
+      "Result": [],
+      "End": true
+    }
+  }
+}

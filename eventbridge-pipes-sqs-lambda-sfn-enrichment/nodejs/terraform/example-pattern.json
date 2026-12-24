@@ -1,0 +1,48 @@
+{
+  "title": "Amazon SQS to AWS Lambda with AWS Step Functions enrichment",
+  "description": "Use an AWS Step Functions Express workflow to enrich an Amazon SQS message from Amazon DynamoDB before invoking AWS Lambda through Amazon EventBridge Pipes.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An EventBridge pipe sends each SQS message to an Express Step Functions workflow. DynamoDB supplies the order details, and Lambda receives matching orders."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Amazon EventBridge Pipes documentation",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/pipes-enrichment.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Run <code>terraform init</code> and <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Send a known order ID and verify the Lambda output. Verify that an unknown ID returns an empty result and does not invoke Lambda."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matt Enarle",
+      "bio": "AWS Community Builder in Serverless",
+      "github": "mattenarle10"
+    }
+  ]
+}
