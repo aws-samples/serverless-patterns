@@ -1,0 +1,64 @@
+{
+  "title": "Amazon Route 53 record protection with Amazon EventBridge and Amazon SQS",
+  "description": "A protected Amazon Route 53 record rejects changes, and an Amazon EventBridge rule sends rejected changes from AWS CloudTrail to an Amazon SQS queue.",
+  "language": "TypeScript",
+  "level": "200",
+  "framework": "AWS CDK",
+  "patternGroup": "route53-record-protection-eventbridge-sqs",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An AWS::Route53::RecordSetProtection resource protects one record in an Amazon Route 53 private hosted zone. Route 53 rejects any ChangeResourceRecordSets request that creates, updates or deletes that record and returns InvalidChangeBatch. A second record in the zone is not protected.",
+      "AWS CloudTrail records the failed call. An Amazon EventBridge rule on the default event bus matches it and sends the complete event to an Amazon SQS queue, where each message shows the caller, the source address and the rejected change batch. The rule matches every change batch that Route 53 rejects with InvalidChangeBatch, not only changes to the protected record. The stack contains no AWS Lambda function.",
+      "Amazon Route 53 events reach Amazon EventBridge in us-east-1, so the stack is deployed there. It needs an existing Amazon VPC and an AWS CloudTrail trail that is logging."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/route53-record-protection-eventbridge-sqs-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "CreateResourceRecordSetProtections in the Amazon Route 53 API reference",
+        "link": "https://docs.aws.amazon.com/Route53/latest/APIReference/API_CreateResourceRecordSetProtections.html"
+      },
+      {
+        "text": "AWS::Route53::RecordSetProtection in the AWS CloudFormation template reference",
+        "link": "https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-route53-recordsetprotection.html"
+      },
+      {
+        "text": "AWS service events delivered via AWS CloudTrail in Amazon EventBridge",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-service-event-cloudtrail.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Replace VPC_ID in the commands below with the ID of an Amazon VPC in us-east-1.",
+      "<code>npm install</code>",
+      "<code>AWS_REGION=us-east-1 npx cdk bootstrap -c vpcId=VPC_ID</code>",
+      "<code>AWS_REGION=us-east-1 npx cdk deploy -c vpcId=VPC_ID</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "If you changed the scratch record while testing, set it back to 192.0.2.20 first (README, Cleanup step 1).",
+      "<code>AWS_REGION=us-east-1 npx cdk destroy -c vpcId=VPC_ID</code>"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "https://github.com/NithinChandranR-AWS.png",
+      "bio": "Technical Account Manager at AWS",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
