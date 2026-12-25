@@ -1,0 +1,58 @@
+{
+  "title": "AWS AppSync to Amazon Aurora Serverless v2 via the Amazon RDS Data API",
+  "description": "Serve a GraphQL API straight from Amazon Aurora Serverless v2 through the Amazon RDS Data API using AWS AppSync JavaScript resolvers, with zero AWS Lambda.",
+  "language": "TypeScript",
+  "level": "200",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern deploys an AWS AppSync GraphQL API that reads and writes an Amazon Aurora Serverless v2 (PostgreSQL) database directly through the Amazon RDS Data API, with no AWS Lambda functions in the request path.",
+      "AWS AppSync runs JavaScript (APPSYNC_JS) resolvers that issue parameterised SQL over the Amazon RDS Data API HTTPS endpoint. The Data API authenticates with a generated AWS Secrets Manager credential, so there is no VPC-attached compute layer to manage.",
+      "Each service is load-bearing: AWS AppSync terminates the GraphQL request, the Amazon RDS Data API turns the resolver into an HTTPS SQL call that removes the need for AWS Lambda, and Amazon Aurora Serverless v2 stores the data and scales capacity down when idle."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/appsync-aurora-serverless-v2-rds-data-api-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Building an AWS AppSync API with an RDS Data API data source",
+        "link": "https://docs.aws.amazon.com/appsync/latest/devguide/tutorial-rds-resolvers-js.html"
+      },
+      {
+        "text": "Using the Amazon RDS Data API for Amazon Aurora Serverless v2",
+        "link": "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the README for the steps that create the todos table, create a todo, list todos with a limit and check the input validation through the GraphQL API."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>npx cdk destroy</code>.",
+      "Confirm removal: <code>aws cloudformation list-stacks --query \"StackSummaries[?contains(StackName,'AppSyncAuroraServerlessStack')].StackStatus\"</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "",
+      "bio": "Technical Account Manager at AWS.",
+      "linkedin": "",
+      "twitter": ""
+    }
+  ]
+}
