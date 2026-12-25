@@ -1,0 +1,65 @@
+{
+  "title": "Amazon EventBridge Custom Event Bus webhooks to Amazon SQS",
+  "description": "Receive HMAC-signed webhook requests on an EventBridge-hosted URL, drop exact repeats, and deliver the events from a Custom Event Bus to Amazon SQS.",
+  "language": "Integration",
+  "level": "200",
+  "framework": "AWS SAM",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern deploys an Amazon EventBridge Custom Event Bus with a webhook event source. A sender, such as a shipping carrier, signs the timestamp and a JSON body with a shared secret and posts the request to an HTTPS URL that EventBridge hosts, so you run no server. EventBridge verifies the HMAC signature and the timestamp against a secret that it creates in AWS Secrets Manager, drops a request that repeats an earlier one within 5 minutes, and publishes the accepted body to the bus.",
+      "A Subscriber filters the events on their payload and delivers each one, with the copied request header as metadata, to an Amazon SQS queue. A second queue receives a failure record for any event that cannot be delivered after the first attempt and two retries.",
+      "This pattern deploys one event bus, one webhook event source, one Subscriber, two Amazon SQS queues, and two AWS Identity and Access Management (IAM) roles."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "template.yaml"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Webhook Events for a Custom Event Bus",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-webhook-sources.html"
+      },
+      {
+        "text": "Securing a webhook event source",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-webhook-auth.html"
+      },
+      {
+        "text": "What is the EventBridge Custom Event Bus?",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-what-is.html"
+      },
+      {
+        "text": "Creating Custom Event Bus resources with AWS CloudFormation",
+        "link": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-custom-bus-cloudformation.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "sam deploy --guided"
+    ]
+  },
+  "testing": {
+    "text": [
+      "Read the webhook URL and the signing secret, sign the timestamp and a JSON body with `openssl`, and post the request with `curl`. The call returns HTTP 200, and the event arrives in the target queue with the copied header in its metadata.",
+      "Post the same request again. The call returns HTTP 200 and no second message arrives. Post it with a different `X-Carrier-Request-Id` and the event is published.",
+      "A wrong or missing signature, or a timestamp more than 300 seconds old, returns HTTP 403, and a body that is not JSON returns HTTP 400.",
+      "See the GitHub repo for the full commands."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>sam delete --stack-name \"$STACK_NAME\"</code>"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Surya Sai D",
+      "bio": "Surya Sai D is a Technical Account Manager at Amazon Web Services. His expertise lies with Serverless and Event Driven Architectures. Surya has been an active contributor to the Serverless community with his blogs and speaking sessions.",
+      "linkedin": "surya-sai-d-64920416a"
+    }
+  ]
+}
