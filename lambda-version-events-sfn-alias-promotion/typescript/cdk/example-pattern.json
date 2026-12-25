@@ -1,0 +1,63 @@
+{
+  "title": "AWS Lambda function state events to AWS Step Functions for alias promotion",
+  "description": "Amazon EventBridge starts AWS Step Functions when an AWS Lambda version becomes active. It smoke-tests that version and moves the alias only if the test passes.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "When a published version of the AWS Lambda function becomes active, Lambda sends an Event Function Version Activated event to the default Amazon EventBridge bus. A rule that matches this function's ARN and the PublishVersion action starts an AWS Step Functions workflow.",
+      "The workflow takes the version from the qualified ARN in the event, reads the live alias, and continues only when the version is newer, because events can arrive twice or out of order. It invokes that exact version with a smoke test and calls UpdateAlias only if the test passes.",
+      "A failed smoke test, and the Activation Failed and Update Failed events of the function, go to an Amazon SNS topic."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/lambda-version-events-sfn-alias-promotion-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Lambda function state events in Amazon EventBridge",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/monitoring-eventbridge-function-state.html"
+      },
+      {
+        "text": "AWS Lambda function aliases",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/configuration-aliases.html"
+      },
+      {
+        "text": "Call AWS SDK services from AWS Step Functions",
+        "link": "https://docs.aws.amazon.com/step-functions/latest/dg/supported-services-awssdk.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "If this account and Region have never been used with the AWS CDK, run <code>npx cdk bootstrap</code> once.",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "Change an environment variable of the function and publish a version with <code>aws lambda publish-version</code>. Expected: the workflow promotes the live alias to the new version.",
+      "Publish a version with HEALTHY set to false. Expected: the smoke test fails, the alias stays and a message goes to the Amazon SNS topic.",
+      "See the GitHub repo for the exact commands, an out-of-order event replay and the expected output."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the stack: <code>npx cdk destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "https://github.com/NithinChandranR-AWS.png",
+      "bio": "Technical Account Manager at AWS.",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
