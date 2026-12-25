@@ -1,0 +1,62 @@
+{
+  "title": "Amazon Cognito managed client secret in AWS Secrets Manager for machine-to-machine API calls",
+  "description": "An AWS Lambda function reads an Amazon Cognito app client secret from AWS Secrets Manager, retries after a rotation and calls an Amazon API Gateway HTTP API.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An Amazon Cognito machine-to-machine app client has its client secret managed in AWS Secrets Manager: Amazon Cognito creates the secret, rotates it every 7 days by default and deletes it with the app client.",
+      "An AWS Lambda function reads the secret at runtime, requests an OAuth 2.0 client credentials token and calls an Amazon API Gateway HTTP API that is protected by a JWT authorizer.",
+      "Amazon Cognito stops accepting the older secret during the next rotation. When the token endpoint answers invalid_client, the function reads the secret again and retries once, so it keeps working across rotations."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/cognito-m2m-managed-secret-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Managing app client secrets with AWS Secrets Manager",
+        "link": "https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-client-apps.html#user-pool-settings-client-apps-asm-managed-secrets"
+      },
+      {
+        "text": "Managed rotation for AWS Secrets Manager secrets",
+        "link": "https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotate-secrets_managed.html"
+      },
+      {
+        "text": "Control access to HTTP APIs with JWT authorizers in API Gateway",
+        "link": "https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "If this account and Region have never been used with the AWS CDK, run <code>npx cdk bootstrap</code> once.",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "Invoke the caller function and read the secret versions in AWS Secrets Manager. Start a rotation and keep invoking the caller: one call shows retried true and a new secretVersionId.",
+      "See the GitHub repo for the exact commands and the expected output."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "<code>npx cdk destroy</code>"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "https://github.com/NithinChandranR-AWS.png",
+      "bio": "Technical Account Manager at AWS.",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
