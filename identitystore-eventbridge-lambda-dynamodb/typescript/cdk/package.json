@@ -1,5 +1,5 @@
 {
-  "name": "identitystore-eventbridge-lambda-cdk",
+  "name": "identitystore-eventbridge-lambda-dynamodb-cdk",
   "version": "1.0.0",
   "scripts": {
     "build": "tsc"

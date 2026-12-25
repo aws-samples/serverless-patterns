@@ -2,7 +2,7 @@
 
 This pattern records every user, group and group membership change in AWS IAM Identity Center Identity Store in an Amazon DynamoDB table; changes to the identity store itself are not recorded. The native change events reach the default Amazon EventBridge bus, an AWS Lambda function reads the current user or group attributes with the Identity Store Describe APIs (the events carry IDs only), and a conditional write keeps the ledger correct when an event is delivered twice.
 
-Learn more about this pattern at Serverless Land Patterns: https://serverlessland.com/patterns/identitystore-eventbridge-lambda-typescript-cdk
+Learn more about this pattern at Serverless Land Patterns: https://serverlessland.com/patterns/identitystore-eventbridge-lambda-dynamodb-typescript-cdk
 
 Important: this application uses various AWS services and there are costs associated with these services after the Free Tier usage - please see the [AWS Pricing page](https://aws.amazon.com/pricing/) for details. You are responsible for any AWS costs incurred. No warranty is implied in this example. Nothing in this stack bills by the hour: the table is on-demand and the rest is charged per request.
 
@@ -16,7 +16,7 @@ Important: this application uses various AWS services and there are costs associ
 
 ## Supported Regions
 
-Deploy in the account and Region where Identity Center is enabled: the events arrive on the default event bus there, and according to the Identity Center documentation a rule in another Region does not receive them. For an organization instance that account is the management account, where production workloads do not belong. Use an account instance in a sandbox or follow [Receive events in other accounts and Regions](https://docs.aws.amazon.com/singlesignon/latest/userguide/receive-events-other-accounts-regions.html). Only an organization instance in a sandbox management account in us-east-1 was tested; an account instance in a member account was not. The sample events in `events/` are modelled on events captured there, with placeholder IDs.
+Deploy in the account and Region where Identity Center is enabled: the events arrive on the default event bus there. Other Regions receive them only if the instance is replicated with multi-Region replication; in that case every replicated Region receives each event, so deploy the stack in one Region only. For an organization instance that account is the management account, where production workloads do not belong. Use an account instance in a sandbox or follow [Receive events in other accounts and Regions](https://docs.aws.amazon.com/singlesignon/latest/userguide/receive-events-other-accounts-regions.html). Only an organization instance in a sandbox management account in us-east-1 was tested; an account instance in a member account was not. The sample events in `events/` are modelled on events captured there, with placeholder IDs.
 
 ## Architecture
 
@@ -37,16 +37,17 @@ Identity Store change --> Amazon EventBridge (default bus) --> AWS Lambda --> Am
 ## Important Notes
 
 * Events are delivered at least once and may arrive out of order. `Updated` events do not say what changed, so a row shows the attributes at processing time, not at change time.
-* Only user name, display name and group display name are stored. E-mail addresses and other personal data stay in Identity Center.
+* Only user name, display name and group display name are stored. Other attributes, such as e-mail addresses in the `Emails` attribute, stay in Identity Center. Note that the user name itself is often an e-mail address when users are provisioned from an external identity provider.
 * Delivery is forward-looking: changes made before the rule exists are not replayed. A new rule can take about a minute to match (the documentation advises waiting that long).
 * The Lambda role may call `DescribeUser` and `DescribeGroup` on this identity store only; user and group ARNs contain no store ID, so those two resources use a wildcard.
+* For production use, alarm on the `ApproximateNumberOfMessagesVisible` metric of the dead-letter queue and periodically reconcile the ledger with `ListUsers` and `ListGroups`.
 
 ## Deployment Instructions
 
 1. Clone the repository:
     ```bash
     git clone https://github.com/aws-samples/serverless-patterns
-    cd serverless-patterns/identitystore-eventbridge-lambda/typescript/cdk
+    cd serverless-patterns/identitystore-eventbridge-lambda-dynamodb/typescript/cdk
     ```
 2. Install dependencies and build:
     ```bash
