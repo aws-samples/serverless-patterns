@@ -1,0 +1,65 @@
+{
+  "title": "Amazon S3 multipart upload parts to Amazon SQS and AWS Lambda with GetPart",
+  "description": "Amazon S3 sends each PartUploaded event to Amazon SQS. AWS Lambda reads the part with GetPart before the upload completes and records it in Amazon DynamoDB.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "A client uploads the parts of an Amazon S3 multipart upload. Amazon S3 sends an s3:MultipartUpload:PartUploaded event for each part, plus the completion and abort events, to an Amazon SQS queue with a dead-letter queue.",
+      "An AWS Lambda function reads the queue in batches, reads each part with the Amazon S3 GetPart API while the upload is still in progress, and streams it through a SHA-256 hash, which it compares with the SHA-256 checksum that Amazon S3 returns when the client sent one.",
+      "The function keeps a part ledger in Amazon DynamoDB. Conditional writes make it safe for duplicate, out-of-order and superseded part events, and the completion or abort event closes the upload item.",
+      "This pattern deploys one AWS Lambda function for the parts and two AWS CDK helper functions for the bucket notifications and for emptying the bucket on delete."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/s3-multipart-getpart-sqs-lambda-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Amazon S3 GetPart API reference",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetPart.html"
+      },
+      {
+        "text": "Amazon S3 event notification types and destinations",
+        "link": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-how-to-event-types-and-destinations.html"
+      },
+      {
+        "text": "Using AWS Lambda with Amazon SQS",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "<code>npx cdk bootstrap</code> (once per account and Region)",
+      "<code>export AWS_REGION=us-east-1</code> (see Supported Regions in the README)",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Abort any open multipart upload first, as described in the Cleanup section of the README.",
+      "<code>npx cdk destroy</code>",
+      "Then delete the two CDK helper log groups, as described in the README."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Nithin Chandran R",
+      "image": "https://github.com/NithinChandranR-AWS.png",
+      "bio": "Technical Account Manager at AWS",
+      "linkedin": "nithin-chandran-r"
+    }
+  ]
+}
