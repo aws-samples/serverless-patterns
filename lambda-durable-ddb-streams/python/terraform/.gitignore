@@ -1,0 +1,11 @@
+.terraform/
+.venv/
+package/
+.terraform.lock.hcl
+*.tfstate*
+*.tfplan
+*.tfvars
+*.tfvars.json
+processor.zip
+__pycache__/
+crash.log

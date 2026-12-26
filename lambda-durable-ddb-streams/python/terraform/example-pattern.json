@@ -1,0 +1,52 @@
+{
+  "title": "Amazon DynamoDB Streams to an AWS Lambda durable function",
+  "description": "Process DynamoDB stream records with checkpointed Python steps. Enrich each item and write an audit entry keyed by the stream event ID.",
+  "language": "Python",
+  "level": "300",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "A DynamoDB stream sends batches to a published version of an AWS Lambda durable function. The function validates each new image, writes an enriched item and records a notification. On failure it returns the first failed sequence number so Lambda can retry from that record."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Use event source mappings with Lambda durable functions",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-invoking-esm.html"
+      },
+      {
+        "text": "Report DynamoDB stream batch failures",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/services-ddb-batchfailurereporting.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Set <code>TF_VAR_aws_region</code> and a unique <code>TF_VAR_name</code>. Build <code>package/</code> from <code>requirements.txt</code> and <code>processor.py</code> as shown in the README. Run <code>terraform init</code>, review <code>terraform plan</code>, then run <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Write an item with string attributes <code>pk</code> and <code>name</code> to the source table. Check the enriched item, the audit entry and the three completed steps in the execution history."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> with the same inputs and verify that <code>terraform state list</code> is empty."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matt Enarle",
+      "bio": "AWS Community Builder in Serverless",
+      "github": "mattenarle10"
+    }
+  ]
+}
