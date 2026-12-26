@@ -1,0 +1,65 @@
+{
+  "title": "Amazon Bedrock AgentCore Gateway with AWS Lambda tools",
+  "description": "Deploy an AgentCore Gateway with a Lambda tool target, exposing tools via the MCP protocol with IAM authentication.",
+  "language": "Node.js",
+  "level": "300",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern deploys an Amazon Bedrock AgentCore Gateway that exposes an AWS Lambda function as MCP (Model Context Protocol) tools. MCP clients discover the tools with tools/list and invoke them with tools/call, and sign each request with IAM credentials.",
+      "The function is registered as a gateway target with inline schemas for two tools, get_weather and get_time. The gateway passes the tool arguments as the event and the tool name in the client context, and the function returns the result as MCP content.",
+      "The gateway assumes an IAM role that can invoke only this function."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Amazon Bedrock AgentCore Gateway",
+        "link": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-building.html"
+      },
+      {
+        "text": "AWS Lambda function targets for AgentCore Gateway",
+        "link": "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-add-target-lambda.html"
+      },
+      {
+        "text": "Terraform resource: aws_bedrockagentcore_gateway_target",
+        "link": "https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/bedrockagentcore_gateway_target"
+      },
+      {
+        "text": "Model Context Protocol (MCP)",
+        "link": "https://modelcontextprotocol.io/"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "terraform init",
+      "terraform apply -var \"aws_region=us-east-1\""
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the README for testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the resources: <code>terraform destroy -var \"aws_region=us-east-1\"</code>, using the Region you deployed to."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Felipe Rodrigues",
+      "image": "https://github.com/felipfr.png",
+      "bio": "Staff AI Engineer at BHub.ai | AWS Community Builder",
+      "linkedin": "felipfr",
+      "github": "felipfr"
+    }
+  ]
+}
