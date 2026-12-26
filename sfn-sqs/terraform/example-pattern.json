@@ -1,0 +1,48 @@
+{
+  "title": "AWS Step Functions to Amazon SQS",
+  "description": "Send the message field of an AWS Step Functions execution input to an Amazon SQS queue using a Standard workflow and Terraform.",
+  "language": "Integration",
+  "level": "100",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "The workflow selects the message field and calls Amazon SQS SendMessage directly. The execution finishes when the queue accepts the message. A consumer can read the message later."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Send messages to an Amazon SQS queue with Step Functions",
+        "link": "https://docs.aws.amazon.com/step-functions/latest/dg/connect-sqs.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Choose a unique <code>TF_VAR_name</code>, then run <code>terraform init</code>, <code>terraform plan</code>, and <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Start the workflow with a message and a separate tracking field. Wait for success, then receive the queued message and verify that it contains only the message payload."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> and verify that <code>terraform state list</code> returns no resources."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matt Enarle",
+      "bio": "AWS Community Builder in Serverless",
+      "github": "mattenarle10"
+    }
+  ]
+}
