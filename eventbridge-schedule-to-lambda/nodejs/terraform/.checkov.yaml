@@ -1,0 +1,9 @@
+# These checks are skipped because this is a sample pattern. Review them before production use.
+skip-check:
+  - CKV_AWS_50   # X-Ray tracing: the function only writes one log line
+  - CKV_AWS_115  # Reserved concurrency: the schedule invokes the function once every 5 minutes
+  - CKV_AWS_116  # Dead-letter queue: a missed run loses only a log line
+  - CKV_AWS_117  # VPC: the function uses no private resources
+  - CKV_AWS_158  # Customer managed key for the log group: CloudWatch Logs encrypts it by default
+  - CKV_AWS_272  # Code signing: the code is packaged locally from this folder
+  - CKV_AWS_297  # Customer managed key for the schedule: EventBridge Scheduler encrypts it by default
