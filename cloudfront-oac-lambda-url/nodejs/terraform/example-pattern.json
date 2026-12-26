@@ -1,0 +1,52 @@
+{
+  "title": "Amazon CloudFront Origin Access Control for an AWS Lambda function URL",
+  "description": "Sign requests from Amazon CloudFront to an IAM-protected AWS Lambda function URL. Compare two uncached responses with an unsigned request to the origin.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Terraform deploys a Node.js function and a function URL that requires AWS IAM authentication. Amazon CloudFront signs each origin request with AWS Signature Version 4. The function policy grants access to this distribution and limits invocation to the URL."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Restrict access to an AWS Lambda function URL origin",
+        "link": "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-lambda.html"
+      },
+      {
+        "text": "Control access to Lambda function URLs",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Set <code>TF_VAR_aws_region</code> and a unique <code>TF_VAR_name</code>. Run <code>terraform init</code>, review <code>terraform plan</code>, then run <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Request the CloudFront URL twice and check that the two Lambda request IDs differ. An unsigned request to the function URL should return HTTP 403."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> with the same inputs. Wait for CloudFront to finish disabling and deleting the distribution, then check <code>terraform state list</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matthew Enarle",
+      "bio": "AWS Community Builder in Serverless.",
+      "github": "mattenarle10"
+    }
+  ]
+}
