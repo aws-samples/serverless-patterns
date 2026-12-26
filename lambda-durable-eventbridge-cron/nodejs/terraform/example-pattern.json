@@ -1,0 +1,52 @@
+{
+  "title": "Amazon EventBridge Scheduler to an AWS Lambda durable function",
+  "description": "Run a durable Node.js workflow on a cron schedule. AWS Lambda processes a sample batch, checkpoints the result, waits ten seconds, then logs the summary.",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "Every five minutes Amazon EventBridge Scheduler invokes a published version of an AWS Lambda durable function. The workflow calls a processor, waits ten seconds, then passes the saved result to a notification function."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Invoking AWS Lambda durable functions",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-invoking.html"
+      },
+      {
+        "text": "Amazon EventBridge Scheduler context attributes",
+        "link": "https://docs.aws.amazon.com/scheduler/latest/UserGuide/managing-schedule-context-attributes.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "Set a unique <code>TF_VAR_name</code>, then run <code>terraform init</code>, <code>terraform plan</code>, and <code>terraform apply</code>."
+    ]
+  },
+  "testing": {
+    "text": [
+      "Wait for the next five-minute boundary, then inspect a successful execution. Check for a completed wait between the two function calls and a batch total of 25."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Run <code>terraform destroy</code> and confirm that <code>terraform state list</code> is empty."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Matt Enarle",
+      "bio": "AWS Community Builder in Serverless",
+      "github": "mattenarle10"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "durable-eventbridge-cron-example",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/workflow.test.mjs"
+  },
+  "devDependencies": {
+    "@aws/durable-execution-sdk-js": "3.3.0",
+    "@aws/durable-execution-sdk-js-testing": "1.4.2"
+  }
+}
