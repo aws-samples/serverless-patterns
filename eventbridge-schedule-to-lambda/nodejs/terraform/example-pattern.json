@@ -1,0 +1,61 @@
+{
+  "title": "Amazon EventBridge Scheduler to AWS Lambda",
+  "description": "Creates an EventBridge schedule to invoke a Node.js based Lambda function every 5 minutes",
+  "language": "Node.js",
+  "level": "200",
+  "framework": "Terraform",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An Amazon EventBridge Scheduler schedule invokes an AWS Lambda function every 5 minutes. The function logs the time of each invocation to Amazon CloudWatch Logs.",
+      "The schedule belongs to its own schedule group. EventBridge Scheduler assumes an IAM role that can invoke only this function, and only schedules in this group can use the role.",
+      "This pattern deploys a schedule, a schedule group, a Lambda function, a log group and two IAM roles."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "main.tf"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Invoke a Lambda function on a schedule",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/with-eventbridge-scheduler.html"
+      },
+      {
+        "text": "Schedule types in EventBridge Scheduler",
+        "link": "https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html"
+      },
+      {
+        "text": "Confused deputy prevention in EventBridge Scheduler",
+        "link": "https://docs.aws.amazon.com/scheduler/latest/UserGuide/cross-service-confused-deputy-prevention.html"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "terraform init",
+      "terraform apply"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Delete the resources: <code>terraform destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Felipe Rodrigues",
+      "image": "https://github.com/felipfr.png",
+      "bio": "Staff AI Engineer at BHub.ai | AWS Community Builder",
+      "linkedin": "felipfr",
+      "github": "felipfr"
+    }
+  ]
+}
