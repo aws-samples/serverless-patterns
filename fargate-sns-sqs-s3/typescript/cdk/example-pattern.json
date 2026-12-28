@@ -1,0 +1,65 @@
+{
+  "title": "AWS Fargate to Amazon SNS to Amazon SQS with Amazon S3 for large order payloads",
+  "description": "Two Fargate services exchange purchase orders over SNS and SQS. Orders over 256 KiB are stored in S3 and sent as a reference, and the consumer handles both the same way.",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "An order service on AWS Fargate, behind an Application Load Balancer, publishes each purchase order to an Amazon Simple Notification Service (Amazon SNS) topic. A notification service on AWS Fargate reads the orders from an Amazon Simple Queue Service (Amazon SQS) queue subscribed to the topic.",
+      "Purchase orders can have thousands of lines, and the topic accepts messages of up to 256 KiB. When an order does not fit, the <code>eventing-framework</code> library stores it in Amazon Simple Storage Service (Amazon S3) and publishes a reference instead. The consumer resolves the reference before calling the handler, so the handler code is the same for both.",
+      "A message is deleted only after its handler succeeds. After three failed receives it moves to a dead-letter queue."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/fargate-sns-sqs-s3-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "Amazon SNS raw message delivery",
+        "link": "https://docs.aws.amazon.com/sns/latest/dg/sns-large-payload-raw-message-delivery.html"
+      },
+      {
+        "text": "Using dead-letter queues in Amazon SQS",
+        "link": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html"
+      },
+      {
+        "text": "Managing large Amazon SQS messages with Amazon S3",
+        "link": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-managing-large-messages.html"
+      },
+      {
+        "text": "eventing-framework on GitHub",
+        "link": "https://github.com/mcking-07/eventing-framework"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "<code>npx cdk bootstrap</code> (once per account and Region)",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "See the GitHub repo for detailed testing instructions."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "<code>npx cdk destroy</code>"
+    ]
+  },
+  "authors": [
+    {
+      "name": "Mohammed Muzammil Anwar",
+      "image": "https://github.com/mcking-07.png",
+      "bio": "Building simple, reliable systems.",
+      "github": "mcking-07"
+    }
+  ]
+}

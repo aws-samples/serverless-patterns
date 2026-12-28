@@ -1,0 +1,21 @@
+{
+  "name": "fargate-sns-sqs-s3",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit",
+    "synth": "cdk synth"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.0.0",
+    "aws-cdk": "^2.1151.0",
+    "eventing-framework": "2.1.0",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.9.3"
+  }
+}
