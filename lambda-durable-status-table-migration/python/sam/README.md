@@ -1,6 +1,6 @@
-# Migrate a long-running job from a status table and poller to Lambda durable functions (Python)
+# Migrate a long-running job from a status table and poller to AWS Lambda durable functions (Python)
 
-This pattern demonstrates how to migrate a long-running job that outlives one Lambda invocation from a DynamoDB status table with a scheduled poller to an AWS Lambda durable function. The legacy version is a FastAPI app that writes a row to a jobs table, has a poller pick it up, run the steps, and update the row after each one so a crash can be resumed; clients poll `GET /jobs/{id}` for status. The durable version checkpoints each step, retries with a built-in policy, and uses the public `job_id` as the execution name, so the API and its clients do not change. Both halves deploy side by side (`/v1` and `/v2`) for a no-downtime cutover, then the legacy half is removed with one parameter. The front door is an API Gateway REST API so one stage can host both versions with the same proxy event shape; an HTTP API would work the same way with the v1.0 payload format.
+This pattern demonstrates how to migrate a long-running job that outlives one Lambda invocation from an Amazon DynamoDB status table with a scheduled poller to an AWS Lambda durable function. The legacy version is a FastAPI app that writes a row to a jobs table, has a poller pick it up, run the steps, and update the row after each one so a crash can be resumed; clients poll `GET /jobs/{id}` for status. The durable version checkpoints each step, retries with a built-in policy, and uses the public run ID (`job_id`) as the execution name, so the API and its clients do not change. Both halves deploy side by side (`/v1` and `/v2`) for a no-downtime cutover, then the legacy half is removed with one parameter. The front door is an Amazon API Gateway REST API so one stage can host both versions with the same proxy event shape; an HTTP API would work the same way with the v1.0 payload format.
 
 Learn more about this pattern at Serverless Land Patterns: [https://serverlessland.com/patterns/lambda-durable-status-table-migration-python-sam](https://serverlessland.com/patterns/lambda-durable-status-table-migration-python-sam)
 
@@ -12,7 +12,9 @@ Important: this application uses various AWS services and there are costs associ
 - [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html) installed and configured
 - [Git Installed](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)
 - [AWS Serverless Application Model](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-install.html) (AWS SAM) installed
-- [Python 3.13](https://www.python.org/downloads/) installed and available in your PATH
+- [Python 3](https://www.python.org/downloads/) installed and available in your PATH
+- curl 7.75 or later, which adds the `--aws-sigv4` option
+- Temporary AWS credentials exported as `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, for a principal allowed `execute-api:Invoke` on the API
 
 ## Deployment Instructions
 
@@ -67,11 +69,11 @@ Two things the runtime does not do for you:
 
 1. Deploy. Both `/v1` and `/v2` are live and share the jobs table.
 2. Point clients' `POST` at `/v2/jobs`. Leave their `GET` polling as is: `/v2/jobs/{id}` answers for both old rows (no execution ARN, served from the row, marked `"legacy": true`) and new jobs (served from the durable execution). The response keeps the `job_id`, `status`, `result` and `error` fields. The `step` field is only present for legacy rows: for durable jobs, step progress lives in the execution history, not the status call.
-3. The old poller keeps running and drains in-flight `/v1` jobs. When the table has no rows without an `execution_arn`, redeploy with `--parameter-overrides EnableLegacy=false`. That removes the `/v1` API and the poller; nothing else changes.
+3. The old poller keeps running and drains in-flight `/v1` jobs. When the table has no `PENDING` or `RUNNING` rows without an `execution_arn`, redeploy with `--parameter-overrides EnableLegacy=false`. That removes the `/v1` API and the poller; nothing else changes.
 
 In-flight executions keep running on the function version they started on; a redeploy moves the `live` alias so only new jobs get new code. Do not rename or change the behaviour of the three steps while jobs are in flight: replay matches steps by name, and a renamed step cannot resume.
 
-The shared table has a 3-day TTL set at job creation and never refreshed. A `/v1` job that sits in the queue or retries for longer than that is deleted mid-flight, and a deleted row also makes the table look drained when it is not. Keep the TTL longer than the longest a legacy job can take, or drop it until cutover is done.
+The shared table has a 3-day TTL on `expires_at`. The `/v1` poller moves it three days ahead on every write, so a job the poller still owns is not deleted mid-flight. Once clients stop calling `/v1`, the poller drains the in-flight `/v1` jobs within a few minutes (up to three tries, one per poll). Keep `EnableLegacy=true` until then: a row nobody writes to for three days, for example while the poller is off, is deleted and makes the table look drained when it is not.
 
 Durable execution status is mapped back to the old API's words (`SUCCEEDED -> DONE`, `TIMED_OUT`/`STOPPED` -> `FAILED`) so existing clients need no change.
 
@@ -79,7 +81,7 @@ Durable execution status is mapped back to the old API's words (`SUCCEEDED -> DO
 
 ### Locally, without deploying
 
-Two test files run without an AWS account. `tests/test_job.py` runs the durable half in the SDK's in-memory test runner and proves the step wiring, the retry and replay. `tests/test_api.py` drives both FastAPI apps through the Lambda handler with fake AWS clients and covers the status codes, the idempotent start, the legacy-row branch and the duplicate-start-after-redeploy case:
+Three test files run without an AWS account. `tests/test_job.py` runs the durable half in the SDK's in-memory test runner and proves the step wiring, the retry and replay. `tests/test_api.py` drives both FastAPI apps through the Lambda handler with fake AWS clients and covers the status codes, the idempotent start, the legacy-row branch and the duplicate-start-after-redeploy case. `tests/test_worker.py` runs the legacy poller and checks that every write moves `expires_at` ahead:
 
 ```
 pip install -r tests/requirements.txt
@@ -90,33 +92,34 @@ The flaky-input test asserts the `transform` step reports `attempt == 2` while i
 
 ### Deployed
 
-Set the base URL from the stack output:
+The API uses IAM authorization, so `curl` signs each request with your AWS credentials. Set the base URL from the stack output and the signing options:
 
 ```
 API=$(aws cloudformation describe-stacks --stack-name <stack-name> --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)
 RUN=$(date +%s)   # fresh job ids each run; a reused id returns the existing job
+SIGN=(--aws-sigv4 "aws:amz:$AWS_REGION:execute-api" --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" -H "x-amz-security-token: $AWS_SESSION_TOKEN")
 ```
 
 1. Start a job on each half with the same input:
    ```
-   curl -s -X POST $API/v1/jobs -H 'Content-Type: application/json' -d "{\"job_id\":\"old-$RUN\",\"input\":\"this one is flaky\"}"
-   curl -s -X POST $API/v2/jobs -H 'Content-Type: application/json' -d "{\"job_id\":\"new-$RUN\",\"input\":\"this one is flaky\"}"
+   curl -s "${SIGN[@]}" -X POST $API/v1/jobs -H 'Content-Type: application/json' -d "{\"job_id\":\"old-$RUN\",\"input\":\"this one is flaky\"}"
+   curl -s "${SIGN[@]}" -X POST $API/v2/jobs -H 'Content-Type: application/json' -d "{\"job_id\":\"new-$RUN\",\"input\":\"this one is flaky\"}"
    ```
 1. Poll both. The `/v1` job waits for the next one-minute poll, fails once on `transform`, goes back to `PENDING`, and finishes on the following poll (two to three minutes). The `/v2` job retries within seconds:
    ```
-   curl -s $API/v1/jobs/old-$RUN
-   curl -s $API/v2/jobs/new-$RUN
+   curl -s "${SIGN[@]}" $API/v1/jobs/old-$RUN
+   curl -s "${SIGN[@]}" $API/v2/jobs/new-$RUN
    ```
 1. Retry the `/v2` start with the same `job_id`. It is idempotent: the response reports the existing job and no second execution is created.
    ```
-   curl -s -X POST $API/v2/jobs -H 'Content-Type: application/json' -d "{\"job_id\":\"new-$RUN\",\"input\":\"this one is flaky\"}"
+   curl -s "${SIGN[@]}" -X POST $API/v2/jobs -H 'Content-Type: application/json' -d "{\"job_id\":\"new-$RUN\",\"input\":\"this one is flaky\"}"
    FN=$(aws cloudformation describe-stacks --stack-name <stack-name> --query "Stacks[0].Outputs[?OutputKey=='JobFunctionAlias'].OutputValue" --output text)
    aws lambda list-durable-executions-by-function --function-name ${FN%:live} --durable-execution-name new-$RUN --query 'length(DurableExecutions)'
    ```
    Prints `1`.
 1. Confirm the cutover path: read the `/v1` job through the `/v2` endpoint.
    ```
-   curl -s $API/v2/jobs/old-$RUN
+   curl -s "${SIGN[@]}" $API/v2/jobs/old-$RUN
    ```
    The response carries `"legacy": true` and is served from the row.
 1. Inspect the durable execution's step history. This is where the current step lives now. Look for `StepFailed` then `StepSucceeded` on `transform`:

@@ -24,6 +24,7 @@ table = dynamodb.Table(os.environ["JOBS_TABLE"])
 # A RUNNING row older than this is assumed crashed and is picked up again.
 STALE_AFTER_SECONDS = 120
 MAX_ATTEMPTS = 3
+TTL_SECONDS = 3 * 24 * 60 * 60
 
 
 logger = logging.getLogger()
@@ -44,6 +45,7 @@ def _update(
     """SET the given fields (and REMOVE the named ones). Every name is aliased:
     status, error and result are DynamoDB reserved words, and a bare name in an
     UpdateExpression fails."""
+    fields = {**fields, "expires_at": _now() + TTL_SECONDS}
     names = {f"#f{i}": k for i, k in enumerate(fields)}
     values = {f":v{i}": v for i, v in enumerate(fields.values())}
     expr = "SET " + ", ".join(f"#f{i} = :v{i}" for i in range(len(fields)))

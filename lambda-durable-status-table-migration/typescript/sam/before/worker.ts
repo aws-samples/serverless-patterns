@@ -21,6 +21,7 @@ const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
 // A RUNNING row older than this is assumed crashed and is picked up again.
 const STALE_AFTER_SECONDS = 120;
 const MAX_ATTEMPTS = 3;
+const TTL_SECONDS = 3 * 24 * 60 * 60;
 const MAX_JOBS_PER_POLL = 25;
 
 type Row = Record<string, any>;
@@ -38,6 +39,7 @@ async function update(
   condValues: Row = {},
   remove: string[] = [],
 ): Promise<void> {
+  fields = { ...fields, expires_at: now() + TTL_SECONDS };
   const keys = Object.keys(fields);
   const names = Object.fromEntries(keys.map((k, i) => [`#f${i}`, k]));
   const values = Object.fromEntries(keys.map((k, i) => [`:v${i}`, fields[k]]));

@@ -13,7 +13,7 @@ Parameters:
     - 'true'
     - 'false'
     Description: 'Deploy the BEFORE half (/v1 API + one-minute poller). Set to "false"
-      once the table has no rows without an execution_arn to finish the cutover.
+      once the table has no PENDING or RUNNING rows without an execution_arn to finish the cutover.
 
       '
 Conditions:
@@ -56,6 +56,14 @@ Resources:
     Properties:
       StageName: prod
       TracingEnabled: true
+      Auth:
+        DefaultAuthorizer: AWS_IAM
+        InvokeRole: NONE
+      MethodSettings:
+      - ResourcePath: '/*'
+        HttpMethod: '*'
+        ThrottlingRateLimit: 10
+        ThrottlingBurstLimit: 20
     Metadata:
       SamResourceId: JobsApi
   LegacyJobApiFunctionLogGroup:
