@@ -1,0 +1,37 @@
+{
+  "name": "lambda-microvms-agent-tool-sandbox-cdk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Run each agent tool call in its own AWS Lambda MicroVM, deployed with the AWS CDK",
+  "license": "MIT-0",
+  "bin": {
+    "app": "bin/app.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "lint": "eslint bin lib src test",
+    "test": "jest",
+    "cdk": "cdk"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1190.0",
+    "@aws-sdk/client-lambda-microvms": "3.1190.0",
+    "@aws-sdk/client-sts": "3.1190.0",
+    "@aws-sdk/lib-dynamodb": "3.1190.0",
+    "aws-cdk-lib": "2.279.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "8.10.165",
+    "@types/jest": "29.5.14",
+    "@types/node": "24.19.4",
+    "@typescript-eslint/parser": "8.75.0",
+    "aws-cdk": "2.1149.0",
+    "esbuild": "0.28.2",
+    "eslint": "9.39.5",
+    "jest": "29.7.0",
+    "ts-jest": "29.4.15",
+    "ts-node": "10.9.2",
+    "typescript": "5.9.3"
+  }
+}

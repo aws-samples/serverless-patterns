@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "lib": ["es2022", "esnext.array"],
+    "moduleResolution": "node",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "types": ["node", "jest"],
+    "noEmit": true
+  },
+  "include": ["bin", "lib", "src", "test"],
+  "exclude": ["node_modules", "cdk.out"]
+}
