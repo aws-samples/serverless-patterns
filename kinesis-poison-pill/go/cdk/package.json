@@ -23,7 +23,7 @@
     "axios": "^1.8.2",
     "jest": "^29.7.0",
     "jest-openapi": "^0.14.2",
-    "openapi-typescript-codegen": "^0.29.0",
+    "openapi-typescript-codegen": "^0.32.0",
     "ts-jest": "^29.2.6",
     "ts-node": "^10.9.2",
     "typescript": "^5.8.2",
