@@ -1,8 +1,8 @@
-# Amazon Bedrock AgentCore Runtime to Amazon EventBridge via AgentCore Gateway
+# Amazon Bedrock AgentCore Runtime to Amazon EventBridge via Amazon Bedrock AgentCore Gateway
 
 This pattern demonstrates how an AI agent on **AgentCore Runtime** emits structured business events to **EventBridge** through a governed **AgentCore Gateway MCP tool**, authenticated with **IAM (SigV4)**. The Gateway provides governance, observability, and schema control over what the agent can emit — without the agent needing direct access to the EventBridge SDK.
 
-The CDK stack is **fully self-contained**: it builds and deploys the agent container, the Gateway with its Lambda tool backend, and an EventBridge custom bus.
+The CDK stack is **fully self-contained**: it builds and deploys the agent container, the Gateway with its AWS Lambda tool backend, and an EventBridge custom bus.
 
 ![Architecture](architecture.png)
 
@@ -13,7 +13,7 @@ Strands Agent (AgentCore Runtime)
 AgentCore Gateway (authorizerType=AWS_IAM)
     │  emit_event tool
     ▼
-Lambda tool backend (validates + PutEvents)
+AWS Lambda tool backend (validates + PutEvents)
     │
     ▼
 EventBridge Custom Bus
@@ -53,7 +53,7 @@ The tradeoff is added network latency per emission, which is generally negligibl
 - [Node.js 22+](https://nodejs.org/en/download/) and npm
 - [AWS CDK CLI](https://docs.aws.amazon.com/cdk/v2/guide/getting_started.html) (`npm i -g aws-cdk`), bootstrapped in the target account and Region (`cdk bootstrap aws://ACCOUNT-ID/REGION`)
 - [Docker](https://docs.docker.com/get-docker/) installed and running
-- The bundled agent uses **Claude Haiku 5.5** through the US cross-Region inference profile `us.anthropic.claude-haiku-5-5` (set in [`agent-code/agent.py`](agent-code/agent.py)). Amazon Bedrock enables serverless models automatically, so there is no model access step, but the model must be available in the Region you deploy to. Check the [Claude Haiku 5.5 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html). Outside the US, change `MODEL_ID` to the matching geographic profile (`eu.`, `jp.`, `au.`) or to `global.anthropic.claude-haiku-5-5`.
+- The bundled agent uses **Claude Haiku 5.5** through the US cross-Region inference profile `us.anthropic.claude-haiku-5-5` (set as `modelId` in [`cdk/lib/agentcore-gateway-eventbridge-stack.ts`](cdk/lib/agentcore-gateway-eventbridge-stack.ts) and passed to the agent as the `MODEL_ID` environment variable). Amazon Bedrock enables serverless models automatically, so there is no model access step, but the model must be available in the Region you deploy to. Check the [Claude Haiku 5.5 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-5-5.html). Outside the US, change `modelId` to the matching geographic profile (`eu.`, `jp.`, `au.`) or to `global.anthropic.claude-haiku-5-5`. The Runtime role's Amazon Bedrock permissions are scoped to that inference profile, and to its foundation model only when called through the profile, so they follow the change automatically.
 
 ## Deployment
 
@@ -78,8 +78,10 @@ aws bedrock-agentcore invoke-agent-runtime \
   --qualifier DEFAULT \
   --runtime-session-id "test-session-$(uuidgen | tr -d '-')" \
   --payload '{"prompt": "Use the emit_event tool to emit an event with source=agent.claims-processor, detail_type=ClaimApproved, detail={claimId: CLM-001, decision: approved, confidence: 0.94}"}' \
-  --region us-east-1
+  --region "<deployment Region>"
 ```
+
+Replace `<deployment Region>` with the Region you deployed the stack to. The agent's model ID uses the `us.` cross-Region inference profile, so if you deployed outside the US, change the `MODEL_ID` prefix (`modelId` in the stack) as described in [Prerequisites](#prerequisites) and redeploy before testing.
 
 Verify success in the Runtime's Amazon CloudWatch Logs (`/aws/bedrock-agentcore/runtimes/<AgentRuntimeId>-DEFAULT`):
 

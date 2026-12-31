@@ -28,12 +28,10 @@ app = BedrockAgentCoreApp()
 GATEWAY_URL = os.environ.get("GATEWAY_MCP_URL", "")
 AWS_REGION = os.environ.get("AWS_REGION", "us-east-1")
 
-# Claude Haiku 5.5 through the US geographic cross-Region inference profile.
-# The "us." prefix only works when the stack is deployed in a US Region. In
-# other geographies use the matching prefix ("eu.", "jp.", "au.") or the
-# global profile ("global.anthropic.claude-haiku-5-5"), and confirm the model
-# is available in your Region.
-MODEL_ID = "us.anthropic.claude-haiku-5-5"
+# Inference profile ID, set by the CDK stack (cdk/lib/agentcore-gateway-
+# eventbridge-stack.ts) so the agent and its IAM policy always use the same
+# model. Change it in the stack, not here.
+MODEL_ID = os.environ["MODEL_ID"]
 
 
 def create_mcp_client():
@@ -48,7 +46,7 @@ def create_mcp_client():
 def invoke(payload: dict) -> dict:
     """Process a request and let the agent decide whether to emit events."""
     prompt = payload.get("prompt", "No prompt provided.")
-    logger.info("Received prompt: %s", prompt[:200])
+    logger.info("Received prompt (%d characters)", len(prompt))
 
     try:
         mcp_client = create_mcp_client()
@@ -63,11 +61,12 @@ def invoke(payload: dict) -> dict:
             agent = Agent(model=MODEL_ID)
             result = agent(prompt)
 
-        logger.info("Agent completed: %s", str(result)[:500])
-        return {"status": "completed", "result": str(result)[:2000]}
-    except Exception as e:
+        result_text = str(result)
+        logger.info("Agent completed (%d characters)", len(result_text))
+        return {"status": "completed", "result": result_text[:2000]}
+    except Exception:
         logger.exception("Agent invocation failed")
-        return {"status": "error", "error": str(e)[:500]}
+        return {"status": "error", "error": "Agent invocation failed. See the Runtime logs for details."}
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 {
-  "title": "Amazon Bedrock AgentCore Runtime to Amazon EventBridge via AgentCore Gateway",
+  "title": "Amazon Bedrock AgentCore Runtime to Amazon EventBridge via Amazon Bedrock AgentCore Gateway",
   "description": "An AI agent on AgentCore Runtime emits business events to EventBridge through a governed AgentCore Gateway MCP tool, authenticated with IAM SigV4.",
   "language": "TypeScript",
   "level": "300",
@@ -26,7 +26,7 @@
     "icon4": {
       "x": 70,
       "y": 50,
-      "service": "lambda",
+      "service": "lambda-event-functions",
       "label": "AWS Lambda (emit_event)"
     },
     "icon5": {
@@ -59,7 +59,7 @@
       "The agent runs on AgentCore Runtime and connects to the Gateway using the MCP Streamable HTTP transport (2025-03-26 spec). The Gateway's inbound authorization is AWS_IAM, so every request must carry a valid AWS SigV4 signature for the bedrock-agentcore service.",
       "No MCP client SDK signs streamable-HTTP requests with SigV4 natively, so this pattern signs requests manually: a small helper wraps botocore's SigV4Auth as an httpx.Auth implementation, passed directly to the MCP client's transport.",
       "The Gateway exposes an emit_event tool backed by an AWS Lambda function. When the agent calls emit_event with a source, detail type, and payload, the Lambda validates the source prefix (only agent.* allowed) and publishes to EventBridge via PutEvents.",
-      "IAM permissions follow least privilege: the Runtime execution role has bedrock-agentcore:InvokeGateway scoped to the specific Gateway ARN, the Gateway role can only invoke the specific Lambda, and the Lambda can only PutEvents to the specific bus."
+      "IAM permissions follow least privilege: the Runtime execution role has bedrock-agentcore:InvokeGateway scoped to the specific Gateway ARN, the Runtime role can invoke only the agent's Amazon Bedrock inference profile and its underlying foundation model through that profile, the Gateway role can only invoke the specific Lambda function, and the Lambda function can only PutEvents to the specific bus."
     ]
   },
   "gitHub": {

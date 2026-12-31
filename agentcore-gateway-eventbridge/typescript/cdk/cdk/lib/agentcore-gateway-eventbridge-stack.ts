@@ -150,6 +150,16 @@ export class AgentCoreGatewayEventBridgeStack extends cdk.Stack {
 
     const agentRuntimeName = 'agentcore_gateway_eventbridge_demo';
 
+    // Claude Haiku 5.5 through the US geographic cross-Region inference
+    // profile. The "us." prefix only works when the stack is deployed in a US
+    // Region. In other geographies use the matching prefix ("eu.", "jp.",
+    // "au.") or the global profile ("global.anthropic.claude-haiku-5-5"), and
+    // confirm the model is available in your Region. This single value drives
+    // both the IAM policy below and the agent (MODEL_ID environment variable).
+    const modelId = 'us.anthropic.claude-haiku-5-5';
+    const foundationModelId = modelId.substring(modelId.indexOf('.') + 1);
+    const inferenceProfileArn = `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${modelId}`;
+
     const agentRuntimeRole = new iam.Role(this, 'AgentRuntimeRole', {
       assumedBy: new iam.ServicePrincipal('bedrock-agentcore.amazonaws.com', {
         conditions: {
@@ -167,17 +177,19 @@ export class AgentCoreGatewayEventBridgeStack extends cdk.Stack {
             new iam.PolicyStatement({ actions: ['xray:PutTraceSegments', 'xray:PutTelemetryRecords', 'xray:GetSamplingRules', 'xray:GetSamplingTargets'], resources: ['*'] }),
             new iam.PolicyStatement({ actions: ['cloudwatch:PutMetricData'], resources: ['*'], conditions: { StringEquals: { 'cloudwatch:namespace': 'bedrock-agentcore' } } }),
             new iam.PolicyStatement({ sid: 'GetAgentAccessToken', actions: ['bedrock-agentcore:GetWorkloadAccessToken', 'bedrock-agentcore:GetWorkloadAccessTokenForJWT', 'bedrock-agentcore:GetWorkloadAccessTokenForUserId'], resources: [`arn:aws:bedrock-agentcore:${this.region}:${this.account}:workload-identity-directory/default`, `arn:aws:bedrock-agentcore:${this.region}:${this.account}:workload-identity-directory/default/workload-identity/${agentRuntimeName}-*`] }),
+            // The agent may invoke only its own inference profile...
             new iam.PolicyStatement({
               sid: 'BedrockModelInvocation',
               actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-              resources: [
-                // Foundation models in any Region: a cross-Region inference
-                // profile routes the request to a model in another Region.
-                'arn:aws:bedrock:*::foundation-model/*',
-                // Account-level resources are limited to inference profiles,
-                // not every Bedrock resource in the account.
-                `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/*`,
-              ],
+              resources: [inferenceProfileArn],
+            }),
+            // ...plus the underlying foundation model in whichever Region the
+            // profile routes to, but only when called through that profile.
+            new iam.PolicyStatement({
+              sid: 'BedrockModelInvocationViaInferenceProfile',
+              actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+              resources: [`arn:aws:bedrock:*::foundation-model/${foundationModelId}`],
+              conditions: { StringLike: { 'bedrock:InferenceProfileArn': inferenceProfileArn } },
             }),
             new iam.PolicyStatement({
               sid: 'InvokeGateway',
@@ -194,7 +206,7 @@ export class AgentCoreGatewayEventBridgeStack extends cdk.Stack {
       agentRuntimeArtifact: { containerConfiguration: { containerUri: agentImage.imageUri } },
       networkConfiguration: { networkMode: 'PUBLIC' },
       roleArn: agentRuntimeRole.roleArn,
-      environmentVariables: { GATEWAY_MCP_URL: gateway.attrGatewayUrl },
+      environmentVariables: { GATEWAY_MCP_URL: gateway.attrGatewayUrl, MODEL_ID: modelId },
     });
 
     // -------------------------------------------------------------------
