@@ -54,7 +54,9 @@
   "cleanup": {
     "text": [
       "Delete the Web Function and empty the code bucket: <code>AWS_REGION=us-east-1 scripts/deploy.sh destroy</code>.",
-      "Delete the stack: <code>sam delete --stack-name lambda-web-pr-previews --region us-east-1 --no-prompts</code>."
+      "Save the name of the access log bucket, which the stack keeps: <code>LOG_BUCKET=\"$(aws cloudformation describe-stacks --stack-name lambda-web-pr-previews --region us-east-1 --query \"Stacks[0].Outputs[?OutputKey=='AccessLogBucketName'].OutputValue\" --output text)\"</code>.",
+      "Delete the stack: <code>sam delete --stack-name lambda-web-pr-previews --region us-east-1 --no-prompts</code>.",
+      "Delete the access log bucket and its logs: <code>aws s3 rb \"s3://$LOG_BUCKET\" --force --region us-east-1</code>."
     ]
   },
   "authors": [

@@ -50,7 +50,7 @@ Important: this application uses various AWS services and there are costs associ
     ```bash
     sam deploy --stack-name lambda-web-pr-previews --region us-east-1 --capabilities CAPABILITY_IAM --parameter-overrides GitHubSubjectPrefix=repo:my-org@123456/my-repo@456789
     ```
-    The stack creates the code bucket, the execution roles, the log groups and the two deploy roles. It does not create the Web Function: the deploy script does, because a Web Function is created together with its first revision.
+    The stack creates the code bucket and its access log bucket, the execution roles, the log groups and the two deploy roles. It does not create the Web Function: the deploy script does, because a Web Function is created together with its first revision.
 1. Deploy production from your terminal. This creates the Web Function and its `prod` endpoint and prints the production URL:
     ```bash
     AWS_REGION=us-east-1 scripts/deploy.sh production
@@ -124,7 +124,7 @@ Revision deletion cannot be scoped the same way. `DeleteWebFunctionRevision` aut
 
 | File | Purpose |
 |---|---|
-| `template.yaml` | Code bucket, execution roles, log groups, GitHub OIDC provider and deploy roles |
+| `template.yaml` | Code bucket, access log bucket, execution roles, log groups, GitHub OIDC provider and deploy roles |
 | `scripts/deploy.sh` | Packages `src/`, uploads it, creates revisions and endpoints, and deletes unused preview revisions |
 | `.github/workflows/preview.yml` | Deploys, updates and deletes previews, and comments the URL |
 | `.github/workflows/production.yml` | Deploys `main` to the `prod` endpoint and deletes unused preview revisions |
@@ -188,9 +188,17 @@ Revision deletion cannot be scoped the same way. `DeleteWebFunctionRevision` aut
     ```bash
     AWS_REGION=us-east-1 scripts/deploy.sh destroy
     ```
+1. Save the name of the access log bucket. Amazon S3 can deliver a server access log record hours after the request, so the stack keeps this bucket when you delete the stack:
+    ```bash
+    LOG_BUCKET="$(aws cloudformation describe-stacks --stack-name lambda-web-pr-previews --region us-east-1 --query "Stacks[0].Outputs[?OutputKey=='AccessLogBucketName'].OutputValue" --output text)"
+    ```
 1. Delete the stack. If the stack created the GitHub OIDC provider (you did not pass `GitHubOidcProviderArn`), deleting it also deletes the provider, so delete stacks in other Regions that use the provider first:
     ```bash
     sam delete --stack-name lambda-web-pr-previews --region us-east-1 --no-prompts
+    ```
+1. Delete the access log bucket and its logs. Deleting the stack removed the bucket policy that lets Amazon S3 deliver logs to it:
+    ```bash
+    aws s3 rb "s3://$LOG_BUCKET" --force --region us-east-1
     ```
 1. Confirm that the stack has been deleted. The command returns an error that the stack does not exist:
     ```bash
