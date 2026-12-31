@@ -1,0 +1,66 @@
+{
+  "title": "AWS Lambda durable functions agent loop in TypeScript",
+  "description": "Build an agent loop on AWS Lambda durable functions with tool steps, a 20-minute approval wait at no compute cost, parallel steps, and compensation",
+  "language": "TypeScript",
+  "level": "300",
+  "framework": "AWS CDK",
+  "introBox": {
+    "headline": "How it works",
+    "text": [
+      "This pattern runs an agent loop in one AWS Lambda durable function, written in TypeScript. Each turn, a planner picks tool calls. A scripted planner stands in for a model, so you can replace it with a model call.",
+      "Each tool call runs as a durable step. Read-only tools run side by side with context.parallel. Before a tool that changes something runs, the function waits up to 20 minutes for a human with waitForCallback, at no compute cost. An approver answers with the AWS CLI command send-durable-execution-callback-success, so you need no function URL or API.",
+      "If a write fails after its retries, the function undoes the finished writes in reverse order. Start a run with an execution name and Lambda ignores duplicate starts. Each write and undo also receives the idempotency key execution name plus step name, which stays the same across retries and replays."
+    ]
+  },
+  "gitHub": {
+    "template": {
+      "templateFile": "lib/lambda-durable-agent-loop-stack.ts"
+    }
+  },
+  "resources": {
+    "bullets": [
+      {
+        "text": "AWS Lambda durable functions",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html"
+      },
+      {
+        "text": "Idempotency for Lambda",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-execution-idempotency.html"
+      },
+      {
+        "text": "Best practices for durable functions",
+        "link": "https://docs.aws.amazon.com/lambda/latest/dg/durable-best-practices.html"
+      },
+      {
+        "text": "AWS Durable Execution SDK for JavaScript and TypeScript",
+        "link": "https://github.com/aws/aws-durable-execution-sdk-js"
+      }
+    ]
+  },
+  "deploy": {
+    "text": [
+      "<code>npm install</code>",
+      "If you have never used the AWS CDK in this account and Region, run <code>npx cdk bootstrap</code> once.",
+      "<code>npx cdk deploy</code>"
+    ]
+  },
+  "testing": {
+    "text": [
+      "Start a run with <code>aws lambda invoke</code> and a <code>--durable-execution-name</code>. Read the callback ID from the execution history, and approve it with <code>aws lambda send-durable-execution-callback-success</code>. Then check that the execution status is SUCCEEDED.",
+      "See the README for the exact commands, and for how to try the failure, timeout, and duplicate-start paths."
+    ]
+  },
+  "cleanup": {
+    "text": [
+      "Stop or answer any waiting run first. Deleting a durable function waits for its running executions.",
+      "Delete the stack: <code>npx cdk destroy</code>."
+    ]
+  },
+  "authors": [
+    {
+      "name": "Chase Grainger",
+      "bio": "Chase is a Developer Experience Engineer at Amazon Web Services (AWS) based in NYC.",
+      "linkedin": "chase-grainger"
+    }
+  ]
+}
