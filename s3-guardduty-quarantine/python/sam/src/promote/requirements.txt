@@ -1,0 +1,2 @@
+# boto3 and botocore ship with the Lambda Python runtime, so this function adds
+# no dependencies. The file is kept so `sam build` has a manifest to read.

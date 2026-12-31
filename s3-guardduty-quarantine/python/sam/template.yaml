@@ -1,0 +1,304 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Scan uploads with Amazon GuardDuty Malware Protection for Amazon S3, promote the
+  clean ones out of a quarantine bucket with AWS Lambda, hold everything else, and
+  record every verdict in an Amazon DynamoDB audit table.
+
+Parameters:
+  AuditTableBilling:
+    Type: String
+    Default: PAY_PER_REQUEST
+    AllowedValues:
+      - PAY_PER_REQUEST
+      - PROVISIONED
+    Description: >
+      Billing mode for the audit table. PAY_PER_REQUEST suits the bursty, upload
+      driven write pattern and costs nothing when idle.
+
+  TaggingStatus:
+    Type: String
+    Default: ENABLED
+    AllowedValues:
+      - ENABLED
+      - DISABLED
+    Description: >
+      Whether GuardDuty also writes its verdict as an object tag. Tagging carries
+      a separate usage cost and consumes one of the 10 tags an object can hold, so
+      GuardDuty cannot add it to an object that already has 10. The promotion below
+      reads the verdict from the event rather than the tag, so DISABLED still
+      works; the tag is what lets a bucket policy gate access on scan status.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    MemorySize: 256
+    Timeout: 30
+
+Resources:
+  # Uploads land here and stay here until a scan clears them. Versioning is on
+  # so that the scan result can name the exact version it read, and so an
+  # overwrite cannot quietly replace evidence.
+  QuarantineBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      # SSE-S3 rather than SSE-KMS keeps the GuardDuty role below free of KMS
+      # permissions. With a customer managed key, that role also needs
+      # kms:Decrypt and kms:GenerateDataKey on the key.
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-incomplete-multipart-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
+  # Only objects that a completed scan found nothing in ever reach this bucket.
+  CleanBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # The audit half: one item per scanned object version, holding the verdict,
+  # whether it was promoted, and how many times GuardDuty reported the result.
+  AuditTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: !Ref AuditTableBilling
+      AttributeDefinitions:
+        - AttributeName: objectKey
+          AttributeType: S
+        - AttributeName: versionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: objectKey
+          KeyType: HASH
+        - AttributeName: versionId
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+  # Role GuardDuty assumes to scan the bucket and tag what it scanned. Every ARN
+  # is built from pseudo parameters so the stack works in any Region and
+  # partition.
+  MalwareProtectionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: malware-protection-plan.guardduty.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: scan-quarantine-bucket
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # GuardDuty manages its own EventBridge rule to learn about new
+              # objects. The condition limits this to rules it owns.
+              - Sid: AllowManagedRuleToSendS3EventsToGuardDuty
+                Effect: Allow
+                Action:
+                  - events:PutRule
+                  - events:DeleteRule
+                  - events:PutTargets
+                  - events:RemoveTargets
+                Resource: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/DO-NOT-DELETE-AmazonGuardDutyMalwareProtectionS3*'
+                Condition:
+                  StringLike:
+                    events:ManagedBy: malware-protection-plan.guardduty.amazonaws.com
+
+              - Sid: AllowGuardDutyToMonitorEventBridgeManagedRule
+                Effect: Allow
+                Action:
+                  - events:DescribeRule
+                  - events:ListTargetsByRule
+                Resource: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/DO-NOT-DELETE-AmazonGuardDutyMalwareProtectionS3*'
+
+              - Sid: AllowEnableS3EventBridgeEvents
+                Effect: Allow
+                Action:
+                  - s3:PutBucketNotification
+                  - s3:GetBucketNotification
+                Resource: !GetAtt QuarantineBucket.Arn
+
+              - Sid: AllowCheckBucketOwnership
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt QuarantineBucket.Arn
+
+              # GuardDuty writes a small object once, when the plan is created,
+              # to prove it can.
+              - Sid: AllowPutValidationObject
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub '${QuarantineBucket.Arn}/malware-protection-resource-validation-object'
+
+              - Sid: AllowMalwareScan
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                Resource: !Sub '${QuarantineBucket.Arn}/*'
+
+              - Sid: AllowPostScanTag
+                Effect: Allow
+                Action:
+                  - s3:GetObjectTagging
+                  - s3:PutObjectTagging
+                  - s3:GetObjectVersionTagging
+                  - s3:PutObjectVersionTagging
+                Resource: !Sub '${QuarantineBucket.Arn}/*'
+
+  MalwareProtectionPlan:
+    Type: AWS::GuardDuty::MalwareProtectionPlan
+    Properties:
+      Role: !GetAtt MalwareProtectionRole.Arn
+      ProtectedResource:
+        S3Bucket:
+          BucketName: !Ref QuarantineBucket
+      Actions:
+        Tagging:
+          Status: !Ref TaggingStatus
+
+  # Declared here rather than left to Lambda to create implicitly, so that
+  # deleting the stack also deletes the logs instead of leaving them behind.
+  PromoteLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-promote'
+      RetentionInDays: 7
+
+  # EventBridge invokes the function asynchronously, so an event that failed
+  # every retry would be dropped and the object would sit in quarantine with no
+  # audit record of why. Failed invocations land here instead.
+  PromotionFailureQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  PromoteFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/promote/
+      Handler: app.handler
+      Description: Promotes cleared objects out of quarantine and records every verdict
+      LoggingConfig:
+        LogGroup: !Ref PromoteLogGroup
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+            Destination: !GetAtt PromotionFailureQueue.Arn
+      Environment:
+        Variables:
+          CLEAN_BUCKET: !Ref CleanBucket
+          AUDIT_TABLE: !Ref AuditTable
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            # Read the scanned version, then delete that version once it has
+            # been copied. No PutObject on the quarantine bucket: this function
+            # removes objects from quarantine, it never adds them.
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:GetObjectVersion
+                - s3:DeleteObjectVersion
+                - s3:DeleteObject
+              Resource: !Sub '${QuarantineBucket.Arn}/*'
+            # Writing the promoted copy, with the verdict as a tag, and reading
+            # it back to confirm a promotion an earlier delivery already made.
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:PutObjectTagging
+                - s3:GetObject
+              Resource: !Sub '${CleanBucket.Arn}/*'
+            # ListBucket on both buckets is what makes a missing object report
+            # itself as one. Without it Amazon S3 answers a request for an
+            # absent key with AccessDenied rather than a 404, so the function
+            # cannot tell "an earlier delivery already promoted this" apart
+            # from a genuine permissions fault. It grants no data access.
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource:
+                - !GetAtt QuarantineBucket.Arn
+                - !GetAtt CleanBucket.Arn
+        - DynamoDBWritePolicy:
+            TableName: !Ref AuditTable
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt PromotionFailureQueue.QueueName
+      Events:
+        ScanResult:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source:
+                - aws.guardduty
+              detail-type:
+                - GuardDuty Malware Protection Object Scan Result
+              detail:
+                # Scoped to this stack's bucket, so a second Malware Protection
+                # plan elsewhere in the account does not invoke this function.
+                s3ObjectDetails:
+                  bucketName:
+                    - !Ref QuarantineBucket
+
+Outputs:
+  QuarantineBucketName:
+    Description: Upload here. Objects stay until a scan clears them.
+    Value: !Ref QuarantineBucket
+
+  CleanBucketName:
+    Description: Objects a completed scan found nothing in
+    Value: !Ref CleanBucket
+
+  AuditTableName:
+    Description: One item per scanned object version, with the verdict
+    Value: !Ref AuditTable
+
+  PromoteFunctionName:
+    Description: Function that promotes cleared objects and records verdicts
+    Value: !Ref PromoteFunction
+
+  PromoteLogGroupName:
+    Description: Log group for the promotion function, deleted with the stack
+    Value: !Ref PromoteLogGroup
+
+  PromotionFailureQueueUrl:
+    Description: Failed asynchronous invocations land here. Should stay empty.
+    Value: !Ref PromotionFailureQueue
+
+  MalwareProtectionPlanId:
+    Description: Identifier of the Malware Protection plan protecting the bucket
+    Value: !Ref MalwareProtectionPlan
