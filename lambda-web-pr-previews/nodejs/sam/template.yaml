@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Serverless patterns - A preview URL for every pull request with AWS Lambda Web Functions (SAM).
-  Creates the code bucket, execution roles, log groups and GitHub Actions deploy roles. The deploy
+  Creates the code bucket and its access log bucket, execution roles, log groups and GitHub Actions
+  deploy roles. The deploy
   script creates the Web Function, its production endpoint and one pr-<number> endpoint per pull request.
 
 Parameters:
@@ -24,7 +25,7 @@ Parameters:
     Type: Number
     Default: 7
     AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365]
-    Description: Days to keep the Web Function logs.
+    Description: Days to keep the Web Function logs and the code bucket access logs.
 
 Conditions:
   HasRepository: !Not [!Equals [!Ref GitHubSubjectPrefix, '']]
@@ -39,6 +40,9 @@ Resources:
     Properties:
       VersioningConfiguration:
         Status: Enabled
+      LoggingConfiguration:
+        DestinationBucketName: !Ref AccessLogBucket
+        LogFilePrefix: code-bucket/
       # Only code from deleted preview revisions is eligible. Expiring any object version still
       # referenced by a Web Function revision would permanently fail that revision.
       LifecycleConfiguration:
@@ -74,6 +78,49 @@ Resources:
               - s3:GetObjectVersion
             Resource: !Sub '${CodeBucket.Arn}/*'
             Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # Stores the server access logs of the code bucket. Amazon S3 can deliver a log record hours after
+  # the request, so the stack keeps this bucket when you delete the stack. The README shows how to
+  # delete it.
+  AccessLogBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_18
+            comment: This is the access log bucket. Logging it to itself would create a loop of log records.
+    Properties:
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAccessLogs
+            Status: Enabled
+            ExpirationInDays: !Ref LogRetentionDays
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # Amazon S3 writes the logs as the logging service principal, and only for the code bucket.
+  AccessLogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AccessLogBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub '${AccessLogBucket.Arn}/code-bucket/*'
+            Condition:
+              ArnLike:
+                aws:SourceArn: !GetAtt CodeBucket.Arn
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
 
@@ -292,6 +339,9 @@ Outputs:
   CodeBucketName:
     Description: Versioned S3 bucket for the code packages
     Value: !Ref CodeBucket
+  AccessLogBucketName:
+    Description: S3 bucket for the code bucket access logs. The stack keeps it when you delete the stack
+    Value: !Ref AccessLogBucket
   ProductionExecutionRoleArn:
     Description: Execution role for production revisions
     Value: !GetAtt ProductionExecutionRole.Arn
