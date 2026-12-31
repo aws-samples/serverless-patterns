@@ -1,6 +1,6 @@
 {
   "title": "Amazon API Gateway HTTP API to Amazon SQS to AWS Lambda",
-  "description": "Create an Amazon API Gateway HTTP API that integrates with an Amazon SQS queue.",
+  "description": "Create an Amazon API Gateway HTTP API that integrates with an Amazon SQS queue for background jobs.",
   "language": "Java",
   "level": "100",
   "framework": "AWS SAM",

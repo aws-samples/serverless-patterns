@@ -1,6 +1,6 @@
 {
   "title": "Amazon API Gateway to Amazon SQS to AWS Lambda to Amazon DynamoDB",
-  "description": "This pattern shows how to deploy a CDK application with API Gateway, SQS, Lambda, and DynamoDB.",
+  "description": "This pattern shows how to deploy a CDK application with API Gateway, SQS, Lambda, and DynamoDB for background jobs.",
   "language": "Python",
   "level": "300",
   "framework": "AWS CDK",

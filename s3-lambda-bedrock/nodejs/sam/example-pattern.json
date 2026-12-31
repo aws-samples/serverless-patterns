@@ -1,6 +1,6 @@
 {
   "title": "Amazon S3 to AWS Lambda to Amazon Bedrock using AWS SAM",
-  "description": "This pattern uses AWS Lambda to generate vector embeddings from text data uploaded to S3 using Amazon Bedrock.",
+  "description": "This pattern uses AWS Lambda to process text files uploaded to S3 and generate vector embeddings using Amazon Bedrock.",
   "language": "Node.js",
   "level": "200",
   "framework": "AWS SAM",

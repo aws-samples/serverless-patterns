@@ -1,6 +1,6 @@
 {
   "title": "Amazon EventBridge Schedule to AWS Lambda",
-  "description": "Creates an EventBridge schedule to invoke a Python based Lambda function every 5 minutes",
+  "description": "Creates an EventBridge schedule to invoke a Python based Lambda function every 5 minutes for scheduled tasks",
   "language": "Python",
   "level": "200",
   "framework": "Terraform",

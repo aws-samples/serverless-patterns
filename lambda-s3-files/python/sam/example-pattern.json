@@ -1,6 +1,6 @@
 {
   "title": "AWS Lambda using Amazon S3 Files",
-  "description": "This pattern mounts an Amazon S3 bucket as a file system on AWS Lambda using Amazon S3 Files. Read data with standard Python file I/O.",
+  "description": "This pattern mounts an Amazon S3 bucket as a file system on AWS Lambda using Amazon S3 Files. Read and process files with standard Python file I/O.",
   "language": "Python",
   "level": "200",
   "framework": "AWS SAM",

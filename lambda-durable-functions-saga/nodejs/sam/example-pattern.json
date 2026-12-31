@@ -1,6 +1,6 @@
 {
   "title": "Saga pattern with AWS Lambda durable functions in Node.js",
-  "description": "Implement the Saga pattern for distributed transactions using AWS Lambda durable functions with automatic compensating transactions",
+  "description": "Implement the Saga pattern for durable workflows with distributed transactions using AWS Lambda durable functions with automatic compensating transactions",
   "language": "Node.js",
   "level": "200",
   "framework": "AWS SAM",

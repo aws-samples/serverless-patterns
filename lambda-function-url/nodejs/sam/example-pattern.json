@@ -1,6 +1,6 @@
 {
   "title": "AWS Lambda function with a function URL",
-  "description": "Create Lambda function with a URL",
+  "description": "Create a Lambda function with a URL for web apps",
   "language": "Node.js",
   "level": "100",
   "framework": "AWS SAM",

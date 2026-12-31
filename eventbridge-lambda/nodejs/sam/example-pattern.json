@@ -1,6 +1,6 @@
 {
   "title": "Amazon EventBridge to AWS Lambda",
-  "description": "Create an EventBridge rule that invokes a Lambda function",
+  "description": "Create an EventBridge rule that invokes a Lambda function in an event-driven application",
   "language": "Node.js",
   "level": "100",
   "framework": "AWS SAM",

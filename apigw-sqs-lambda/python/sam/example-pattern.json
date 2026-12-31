@@ -1,6 +1,6 @@
 {
   "title": "Amazon API Gateway HTTP API to Amazon SQS to AWS Lambda",
-  "description": "This sample project demonstrates how to crate an Amazon API Gateway HTTP API that integrates with an Amazon SQS queue.",
+  "description": "This sample project demonstrates how to create an Amazon API Gateway HTTP API that integrates with an Amazon SQS queue for background jobs.",
   "language": "Python",
   "level": "200",
   "framework": "AWS SAM",

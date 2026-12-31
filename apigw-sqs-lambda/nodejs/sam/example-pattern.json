@@ -1,6 +1,6 @@
 {
   "title": "Amazon API Gateway HTTP API to Amazon SQS",
-  "description": "Create an Amazon API Gateway HTTP API that integrates with an Amazon SQS queue.",
+  "description": "Create an Amazon API Gateway HTTP API that integrates with an Amazon SQS queue for background jobs.",
   "language": "Node.js",
   "level": "100",
   "framework": "AWS SAM",

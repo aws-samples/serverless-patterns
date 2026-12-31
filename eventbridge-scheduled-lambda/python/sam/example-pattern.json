@@ -1,6 +1,6 @@
 {
   "title": "Scheduled Amazon EventBridge rule for AWS Lambda",
-  "description": "Create an scheduled EventBridge rule that invokes a Lambda function",
+  "description": "Create a scheduled EventBridge rule that invokes a Lambda function to run scheduled tasks",
   "language": "Python",
   "level": "100",
   "framework": "AWS SAM",
