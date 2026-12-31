@@ -34,6 +34,7 @@ model as needed.
 """
 import asyncio
 import logging
+import os
 
 from bedrock_agentcore import BedrockAgentCoreApp
 from strands import Agent
@@ -41,12 +42,10 @@ from strands import Agent
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Claude Haiku 5.5 through the US geographic cross-Region inference profile.
-# The "us." prefix only works when the stack is deployed in a US Region. In
-# other geographies use the matching prefix ("eu.", "jp.", "au.") or the
-# global profile ("global.anthropic.claude-haiku-5-5"), and confirm the model
-# is available in your Region.
-MODEL_ID = "us.anthropic.claude-haiku-5-5"
+# Inference profile ID, set by the CDK stack (modelId in
+# cdk/lib/eventbridge-agentcore-stack.ts) so it always matches the model the
+# runtime role's IAM policy allows. Change it there, not here.
+MODEL_ID = os.environ["MODEL_ID"]
 
 app = BedrockAgentCoreApp()
 
@@ -71,7 +70,11 @@ async def process_event(payload: dict) -> None:
         # therefore the /ping health check) responsive during the LLM call.
         agent = Agent(model=MODEL_ID)
         result = await agent.invoke_async(prompt)
-        logger.info("eventId=%s orderId=%s agent result: %s", event_id, order_id, result)
+        # Log metadata only: the agent's output can echo event data.
+        logger.info(
+            "eventId=%s orderId=%s agent result: stop_reason=%s length=%d chars",
+            event_id, order_id, result.stop_reason, len(str(result)),
+        )
     except Exception:
         # Production: emit a failure event or persist the failure here so
         # it can be inspected and redriven. The EventBridge DLQ never sees it.

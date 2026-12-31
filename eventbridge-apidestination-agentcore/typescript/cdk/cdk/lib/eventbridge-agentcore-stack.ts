@@ -144,6 +144,17 @@ export class EventBridgeAgentCoreStack extends cdk.Stack {
 
     const agentRuntimeName = 'eventbridge_apidestination_agentcore_demo';
 
+    // Claude Haiku 5.5 through the US geographic cross-Region inference
+    // profile. Defined once here: it scopes the Bedrock IAM statement below
+    // and reaches the agent as the MODEL_ID environment variable, so the
+    // policy and the code cannot drift. The "us." prefix only works in a US
+    // Region; elsewhere use the matching prefix ("eu.", "jp.", "au.") or
+    // "global.anthropic.claude-haiku-5-5".
+    const modelId = 'us.anthropic.claude-haiku-5-5';
+    // Foundation model behind the profile: the ID without its geographic prefix.
+    const foundationModelId = modelId.substring(modelId.indexOf('.') + 1);
+    const inferenceProfileArn = `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${modelId}`;
+
     // NOTE: these statements are attached as an INLINE policy on the role
     // (not via role.addToPolicy, which would create a separate
     // AWS::IAM::Policy resource). The CfnRuntime below only references the
@@ -210,14 +221,17 @@ export class EventBridgeAgentCoreStack extends cdk.Stack {
             new iam.PolicyStatement({
               sid: 'BedrockModelInvocation',
               actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
-              resources: [
-                // Foundation models in any Region: a cross-Region inference
-                // profile routes the request to a model in another Region.
-                'arn:aws:bedrock:*::foundation-model/*',
-                // Account-level resources are limited to inference profiles,
-                // not every Bedrock resource in the account.
-                `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/*`,
-              ],
+              // Only the inference profile the agent uses.
+              resources: [inferenceProfileArn],
+            }),
+            new iam.PolicyStatement({
+              sid: 'BedrockModelInvocationViaProfile',
+              actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'],
+              // The profile routes the request to the foundation model in any
+              // of its destination Regions, so the Region is a wildcard. The
+              // condition makes the model usable only through that profile.
+              resources: [`arn:aws:bedrock:*::foundation-model/${foundationModelId}`],
+              conditions: { StringLike: { 'bedrock:InferenceProfileArn': inferenceProfileArn } },
             }),
           ],
         }),
@@ -237,6 +251,9 @@ export class EventBridgeAgentCoreStack extends cdk.Stack {
         networkMode: 'PUBLIC',
       },
       roleArn: agentRuntimeRole.roleArn,
+      environmentVariables: {
+        MODEL_ID: modelId,
+      },
       authorizerConfiguration: {
         customJwtAuthorizer: {
           discoveryUrl,
